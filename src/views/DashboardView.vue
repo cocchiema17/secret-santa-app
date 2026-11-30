@@ -153,11 +153,12 @@ async function handleSeedMockUsers() {
 }
 
 async function handleRunExtraction() {
+  if (!confirm('Avviare l’estrazione e inviare l’email di notifica a tutti i partecipanti?')) return
   adminLoading.value = true
   actionMsg.value = null
   try {
     const generateFn = httpsCallable(functions, 'generateSecretSanta')
-    const res = await generateFn()
+    const res = await generateFn({ appUrl: window.location.origin })
     const data = res.data as { message: string }
     actionMsg.value = { type: 'success', text: data.message }
     isTargetRevealed.value = false

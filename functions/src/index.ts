@@ -33,10 +33,14 @@ async function assertIsAdmin(uid: string | undefined) {
 }
 
 /**
- * 1. ESTRAZIONE CICLO UNICO (A -> B -> C -> D -> E -> A)
+ * 1. ESTRAZIONE CICLO UNICO (A -> B -> C -> D -> E -> A) + INVIO EMAIL DI NOTIFICA A TUTTI I PARTECIPANTI
  */
-export const generateSecretSanta = onCall(async (request) => {
-  await assertIsAdmin(request.auth?.uid)
+export const generateSecretSanta = onCall(
+  { secrets: [smtpUser, smtpPass] },
+  async (request) => {
+    await assertIsAdmin(request.auth?.uid)
+
+  const appUrl = (request.data?.appUrl as string) || 'https://secret-santa-2026-d1e50.web.app'
 
   const usersSnap = await db.collection('users').get()
   const users = usersSnap.docs.map((doc) => ({
@@ -84,11 +88,37 @@ export const generateSecretSanta = onCall(async (request) => {
 
   await batch.commit()
 
-  return {
-    success: true,
-    message: `Estrazione completata con successo per ${shuffled.length} partecipanti!`
+  // Invia l'email di avviso a tutti i partecipanti reali
+    const html = `
+      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; padding: 24px; border: 2px solid #c1121f; border-radius: 12px; background-color: #ffffff;">
+        <h2 style="color: #c1121f; text-align: center;">🎅 L'Estrazione del Babbo Natale Segreto è avvenuta! 🎁</h2>
+        <p>Ciao!</p>
+        <p>Gli Elfi hanno appena completato il sorteggio ufficiale: il tuo destinatario segreto è pronto e ti aspetta nella tua area riservata!</p>
+        <p>Entra subito nella Web App, assicurati che nessuno stia sbirciando il tuo schermo e apri la busta sigillata per scoprire a chi dovrai fare il regalo.</p>
+        <div style="text-align: center; margin: 30px 0;">
+          <a href="${appUrl}" style="background-color: #1b4332; color: #ffffff; padding: 14px 28px; text-decoration: none; border-radius: 8px; font-weight: bold; display: inline-block;">
+            Scopri il tuo Destinatario Segreto
+          </a>
+        </div>
+        <p style="font-size: 13px; color: #555;">
+          Ricorda: mantieni il segreto fino allo scambio dei regali e partecipa alle sfide giornaliere per sbloccare tutti i suoi indizi!
+        </p>
+        <hr style="border: none; border-top: 1px solid #eee; margin: 20px 0;" />
+        <p style="font-size: 12px; color: #888; text-align: center;">Buona caccia al regalo, gli Elfi di Babbo Natale ❄️</p>
+      </div>
+    `
+
+    const sentCount = await sendEmailToAllUsers(
+      '🎁 Estrazione avvenuta! Scopri chi è il tuo Babbo Natale Segreto',
+      html
+    )
+
+    return {
+      success: true,
+      message: `Estrazione completata per ${shuffled.length} partecipanti ed email inviata a ${sentCount} indirizzi!`
+    }
   }
-})
+)
 
 /**
  * 2. RECUPERA IL PROPRIO OBIETTIVO E GLI INDIZI (mascherando quelli non sbloccati)

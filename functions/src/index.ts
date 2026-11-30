@@ -474,17 +474,20 @@ export const triggerChallengeNow = onCall(
 )
 
 /**
- * 9. SCHEDULER AUTOMATICO: OGNI GIORNO ALLE 08:00 IMPOSTA UN ORARIO RANDOMICO (10:00 - 19:30)
+ * 9. SCHEDULER AUTOMATICO: OGNI GIORNO ALLE 08:00 IMPOSTA UN ORARIO RANDOMICO (09:00 - 19:00 ora italiana)
  */
 export const planDailyRandomChallenge = onSchedule(
   { schedule: '0 8 * * *', timeZone: 'Europe/Rome' },
   async () => {
-    const now = new Date()
-    // Verifica se siamo a Dicembre (getMonth() === 11)
-    if (now.getMonth() !== 11) return
+    // Ricava anno, mese e giorno correnti nel fuso orario di Roma
+    const romeDateStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Rome' }) // formato "YYYY-MM-DD"
+    const [yearStr, monthStr, dayStr] = romeDateStr.split('-')
+    const year = Number(yearStr)
+    const month = Number(monthStr) // 12 = Dicembre
+    const todayDay = Number(dayStr)
 
-    const todayDay = now.getDate()
-    if (todayDay < 1 || todayDay > 24) return
+    // Verifica se siamo tra l'1 e il 24 Dicembre
+    if (month !== 12 || todayDay < 1 || todayDay > 24) return
 
     const snap = await db
       .collection('challenges')
@@ -497,18 +500,24 @@ export const planDailyRandomChallenge = onSchedule(
 
     const data = snap.docs[0].data()
     // Default stabilito: 09:00 - 19:00
-    const startStr : string = data.startTime || '09:00'
-    const endStr : string = data.endTime || '19:00'
+    const startStr: string = data.startTime || '09:00'
+    const endStr: string = data.endTime || '19:00'
 
     const [startH, startM] = startStr.split(':').map(Number)
     const [endH, endM] = endStr.split(':').map(Number)
 
     const startTotalMin = startH * 60 + startM
     const endTotalMin = Math.max(startTotalMin + 1, endH * 60 + endM)
-    const randomTotalMin = Math.floor(Math.random() * (endTotalMin - startTotalMin + 1)) + startTotalMin
+    const randomTotalMin =
+      Math.floor(Math.random() * (endTotalMin - startTotalMin + 1)) + startTotalMin
+
     const releaseHour = Math.floor(randomTotalMin / 60)
     const releaseMinute = randomTotalMin % 60
-    const releaseDate = new Date(now.getFullYear(), 11, todayDay, releaseHour, releaseMinute, 0)
+
+    // Costruisce la data ISO esplicita con fuso orario invernale italiano (+01:00)
+    const pad = (n: number) => String(n).padStart(2, '0')
+    const isoRome = `${year}-12-${pad(todayDay)}T${pad(releaseHour)}:${pad(releaseMinute)}:00+01:00`
+    const releaseDate = new Date(isoRome)
 
     await snap.docs[0].ref.update({
       scheduledReleaseAt: admin.firestore.Timestamp.fromDate(releaseDate)
@@ -521,7 +530,7 @@ export const planDailyRandomChallenge = onSchedule(
  */
 export const checkAndReleaseChallenge = onSchedule(
   {
-    schedule: '*/15 10-20 * * *',
+    schedule: '*/15 9-23 * * *',
     timeZone: 'Europe/Rome',
     secrets: [smtpUser, smtpPass]
   },

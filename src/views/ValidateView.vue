@@ -480,7 +480,7 @@ onMounted(loadData)
               type="text"
               pattern="^([01]\d|2[0-3]):([0-5]\d)$"
               class="form-control bg-dark text-light border-secondary"
-              placeholder="10:00"
+              placeholder="09:00"
             />
           </div>
 
@@ -491,7 +491,7 @@ onMounted(loadData)
               type="text"
               pattern="^([01]\d|2[0-3]):([0-5]\d)$"
               class="form-control bg-dark text-light border-secondary"
-              placeholder="19:30"
+              placeholder="19:00"
             />
           </div>
 

@@ -237,9 +237,6 @@ onUnmounted(() => {
           <span class="badge bg-warning text-dark fw-bold px-3 py-2 rounded-pill">
             🔥 Sfida del {{ activeChallenge.day }} Dicembre
           </span>
-          <span class="badge bg-success fs-6 px-3 py-2 rounded-pill">
-            +{{ activeChallenge.rewardPoints }} pt
-          </span>
         </div>
         <h3 class="font-christmas fs-2 text-white mb-2">{{ activeChallenge.title }}</h3>
         <p class="text-white-50 mb-0">{{ activeChallenge.description }}</p>
@@ -387,7 +384,7 @@ onUnmounted(() => {
                     </span>
                   </div>
                 </div>
-                <span class="badge rounded-pill bg-warning text-dark fs-6 px-3">
+                <span v-if="player.uid === authStore.user?.uid" class="badge rounded-pill bg-warning text-dark fs-6 px-3">
                   {{ player.points }} pt
                 </span>
               </li>
@@ -412,7 +409,6 @@ onUnmounted(() => {
               >
                 <div class="d-flex justify-content-between align-items-start mb-1">
                   <span class="badge bg-danger rounded-pill">{{ ch.day }} Dicembre</span>
-                  <span class="badge bg-success rounded-pill">+{{ ch.rewardPoints }} pt</span>
                 </div>
                 <div class="fw-bold mb-1">{{ ch.title }}</div>
                 <div class="small text-warning">

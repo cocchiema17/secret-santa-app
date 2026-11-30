@@ -20,7 +20,8 @@ interface Challenge {
   day: number
   title: string
   description: string
-  rewardPoints: number
+  startTime?: string
+  endTime?: string
   status: 'pending' | 'active' | 'completed'
   winnerUid?: string
 }
@@ -38,28 +39,45 @@ const participants = ref<Participant[]>([])
 const loading = ref(true)
 const feedback = ref<{ type: 'success' | 'danger'; text: string } | null>(null)
 
-// Form CRUD sfida
+// Form CRUD sfida (Default intervallo: 09:00 - 19:00)
 const editingId = ref<string | null>(null)
 const formDay = ref(1)
 const formTitle = ref('')
 const formDescription = ref('')
-const formPoints = ref(20)
+const formStartTime = ref('')
+const formEndTime = ref('')
 const savingChallenge = ref(false)
 
-// Form Validazione Vincitore
+// Form Classifica Sfida
 const selectedChallengeId = ref('')
-const selectedWinnerUid = ref('')
+const rankingSlots = ref<string[]>(['', '', '', '', '', '']) // Posizioni dalla 1ª alla 6ª
 const validating = ref(false)
 
-// Form Email Invito (non ancora registrati)
+// Gestione manuale punti partecipanti
+const customDeltas = ref<Record<string, number>>({})
+const adjustingUid = ref<string | null>(null)
+
+// Form Email Invito
 const appUrl = ref(window.location.origin)
 const rawEmails = ref('')
 const customLaunchMsg = ref('')
 const sendingLaunchEmail = ref(false)
 
+// Stato Formattazione Pre-Lancio
+const resettingGame = ref(false)
+
 const activeChallenges = computed(() =>
   challenges.value.filter((c) => c.status === 'active' || c.status === 'pending')
 )
+
+const RANK_LABELS = [
+  { pos: '1° Posto', pts: '4 pt', badge: 'bg-warning text-dark' },
+  { pos: '2° Posto', pts: '3 pt', badge: 'bg-light text-dark' },
+  { pos: '3° Posto', pts: '2 pt', badge: 'bg-danger' },
+  { pos: '4° Posto', pts: '1 pt', badge: 'bg-secondary' },
+  { pos: '5° Posto', pts: '1 pt', badge: 'bg-secondary' },
+  { pos: '6° Posto', pts: '1 pt', badge: 'bg-secondary' }
+]
 
 async function loadData() {
   loading.value = true
@@ -69,15 +87,16 @@ async function loadData() {
     challenges.value = cSnap.docs.map((d) => ({ id: d.id, ...d.data() } as Challenge))
 
     const uSnap = await getDocs(collection(db, 'users'))
-    participants.value = uSnap.docs.map((d) => ({
-      uid: d.id,
-      firstName: d.data().firstName,
-      lastName: d.data().lastName,
-      email: d.data().email,
-      points: d.data().points || 0
-    }))
+    participants.value = uSnap.docs
+      .map((d) => ({
+        uid: d.id,
+        firstName: d.data().firstName,
+        lastName: d.data().lastName,
+        email: d.data().email,
+        points: d.data().points || 0
+      }))
+      .sort((a, b) => a.firstName.localeCompare(b.firstName))
 
-    // Preseleziona eventuale sfida attiva
     const currentActive = challenges.value.find((c) => c.status === 'active')
     if (currentActive) {
       selectedChallengeId.value = currentActive.id
@@ -87,13 +106,30 @@ async function loadData() {
   }
 }
 
-// --- CRUD SFIDE ---
+// --- 1. MODIFICA MANUALE PUNTEGGI PARTECIPANTI ---
+async function handleAdjustPoints(targetUid: string, delta: number) {
+  if (!delta || delta === 0) return
+  adjustingUid.value = targetUid
+  feedback.value = null
+  try {
+    const adjustFn = httpsCallable(functions, 'adjustUserPoints')
+    await adjustFn({ targetUid, delta })
+    await loadData()
+  } catch (err: any) {
+    feedback.value = { type: 'danger', text: err.message }
+  } finally {
+    adjustingUid.value = null
+  }
+}
+
+// --- 2. CRUD SFIDE CON INTERVALLO ORARIO ---
 function startEdit(c: Challenge) {
   editingId.value = c.id
   formDay.value = c.day
   formTitle.value = c.title
   formDescription.value = c.description
-  formPoints.value = c.rewardPoints
+  formStartTime.value = c.startTime || ''
+  formEndTime.value = c.endTime || ''
   window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
@@ -102,7 +138,8 @@ function resetForm() {
   formDay.value = challenges.value.length < 24 ? challenges.value.length + 1 : 1
   formTitle.value = ''
   formDescription.value = ''
-  formPoints.value = 20
+  formStartTime.value = ''
+  formEndTime.value = ''
 }
 
 async function saveChallenge() {
@@ -110,13 +147,17 @@ async function saveChallenge() {
   savingChallenge.value = true
   feedback.value = null
 
+  const startTime = formStartTime.value.trim() || '09:00'
+  const endTime = formEndTime.value.trim() || '19:00'
+
   try {
     if (editingId.value) {
       await updateDoc(doc(db, 'challenges', editingId.value), {
         day: Number(formDay.value),
         title: formTitle.value.trim(),
         description: formDescription.value.trim(),
-        rewardPoints: Number(formPoints.value)
+        startTime,
+        endTime
       })
       feedback.value = { type: 'success', text: 'Sfida aggiornata con successo!' }
     } else {
@@ -124,9 +165,9 @@ async function saveChallenge() {
         day: Number(formDay.value),
         title: formTitle.value.trim(),
         description: formDescription.value.trim(),
-        rewardPoints: Number(formPoints.value),
+        startTime,
+        endTime,
         status: 'pending',
-        completedBy: [],
         createdAt: serverTimestamp()
       })
       feedback.value = { type: 'success', text: 'Nuova sfida aggiunta al calendario!' }
@@ -165,32 +206,36 @@ async function handleTriggerNow(challengeId: string) {
   }
 }
 
-// --- VALIDAZIONE VINCITORE ---
-async function handleAwardWinner() {
-  if (!selectedChallengeId.value || !selectedWinnerUid.value) return
-  const challenge = challenges.value.find((c) => c.id === selectedChallengeId.value)
-  if (!challenge) return
+// --- 3. VALIDAZIONE CLASSIFICA SFIDA ---
+async function handleAwardRanking() {
+  if (!selectedChallengeId.value) return
+  const filledRanking = rankingSlots.value.filter((uid) => uid !== '')
+
+  if (filledRanking.length === 0) {
+    feedback.value = { type: 'danger', text: 'Inserisci almeno il 1° classificato!' }
+    return
+  }
+
+  // Controlla duplicati nella classifica
+  if (new Set(filledRanking).size !== filledRanking.length) {
+    feedback.value = { type: 'danger', text: 'Non puoi inserire lo stesso partecipante due volte in classifica!' }
+    return
+  }
 
   validating.value = true
   feedback.value = null
   try {
-    const awardFn = httpsCallable(functions, 'awardChallengePoints')
+    const awardFn = httpsCallable(functions, 'awardChallengeRanking')
     await awardFn({
-      winnerUid: selectedWinnerUid.value,
-      points: challenge.rewardPoints,
-      challengeId: challenge.id
-    })
-
-    await updateDoc(doc(db, 'challenges', challenge.id), {
-      status: 'completed',
-      winnerUid: selectedWinnerUid.value
+      challengeId: selectedChallengeId.value,
+      rankedUids: filledRanking
     })
 
     feedback.value = {
       type: 'success',
-      text: `Assegnati ${challenge.rewardPoints} punti al vincitore e sfida completata!`
+      text: 'Classifica registrata e punti assegnati (con eventuale bonus Punti Doppi)!'
     }
-    selectedWinnerUid.value = ''
+    rankingSlots.value = ['', '', '', '', '', '']
     await loadData()
   } catch (err: any) {
     feedback.value = { type: 'danger', text: err.message }
@@ -199,10 +244,9 @@ async function handleAwardWinner() {
   }
 }
 
-// --- INVIO EMAIL LANCIO WEB APP ---
+// --- 4. INVIO EMAIL INVITO ---
 async function handleSendLaunchEmail() {
   const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-
   const rawTokens = rawEmails.value
     .split(/[\s,;]+/)
     .map((e) => e.trim())
@@ -222,9 +266,7 @@ async function handleSendLaunchEmail() {
     return
   }
 
-  // Rimuove eventuali duplicati
   const uniqueEmails = [...new Set(rawTokens.map((e) => e.toLowerCase()))]
-
   if (!confirm(`Inviare l’email di invito a ${uniqueEmails.length} indirizzi validi?`)) return
 
   sendingLaunchEmail.value = true
@@ -246,6 +288,28 @@ async function handleSendLaunchEmail() {
   }
 }
 
+// --- 5. FORMATTAZIONE PRE-LANCIO ---
+async function handleResetForLaunch() {
+  const check = prompt(
+    'ATTENZIONE: Questa azione eliminerà gli utenti fittizi, azzererà tutti i punti, cancellerà l’estrazione di prova e riporterà le sfide a "In attesa".\n\nScrivi CONFERMA per procedere:'
+  )
+  if (check !== 'CONFERMA') return
+
+  resettingGame.value = true
+  feedback.value = null
+  try {
+    const resetFn = httpsCallable(functions, 'resetGameForLaunch')
+    const res = await resetFn()
+    const data = res.data as { message: string }
+    feedback.value = { type: 'success', text: data.message }
+    await loadData()
+  } catch (err: any) {
+    feedback.value = { type: 'danger', text: err.message }
+  } finally {
+    resettingGame.value = false
+  }
+}
+
 function getParticipantName(uid?: string) {
   if (!uid) return ''
   const p = participants.value.find((u) => u.uid === uid)
@@ -256,227 +320,310 @@ onMounted(loadData)
 </script>
 
 <template>
-  <div class="min-vh-100 text-light" style="background: radial-gradient(circle at top, #1b4332 0%, #081c15 100%);">
+  <div class="min-vh-100 text-light pb-5">
     <Navbar />
 
-    <div class="container py-4 py-md-5" style="max-width: 900px;">
+    <div class="container py-4" style="max-width: 960px;">
       <div class="d-flex align-items-center gap-2 mb-4">
         <span class="fs-2">🛡️</span>
         <div>
-          <h2 class="fw-bold mb-0">Pannello Regia & Validazione</h2>
+          <h2 class="font-christmas display-5 text-warning mb-0">Pannello Regia & Validazione</h2>
           <p class="text-white-50 small mb-0">Area riservata all'amministratore</p>
         </div>
       </div>
 
-      <div v-if="feedback" :class="`alert alert-${feedback.type} alert-dismissible fade show`">
+      <div v-if="feedback" :class="`alert alert-${feedback.type} alert-dismissible fade show rounded-4`">
         {{ feedback.text }}
         <button type="button" class="btn-close" @click="feedback = null"></button>
       </div>
 
-      <!-- 1. SEZIONE DECRETA VINCITORE -->
-      <div class="card bg-dark text-light border-warning shadow rounded-4 mb-4">
-        <div class="card-header bg-warning text-dark fw-bold">
-          <i class="bi bi-trophy-fill me-2"></i>Decreta il Vincitore della Sfida
-        </div>
-        <div class="card-body p-4">
-          <form @submit.prevent="handleAwardWinner" class="row g-3 align-items-end">
-            <div class="col-md-5">
-              <label class="form-label small fw-semibold">Seleziona Sfida</label>
-              <select v-model="selectedChallengeId" class="form-select bg-dark text-light border-secondary" required>
-                <option value="" disabled>-- Scegli la sfida --</option>
-                <option v-for="c in activeChallenges" :key="c.id" :value="c.id">
-                  {{ c.day }} Dic - {{ c.title }} ({{ c.rewardPoints }} pt) [{{ c.status }}]
-                </option>
-              </select>
-            </div>
+      <!-- 1. INSERISCI CLASSIFICA SFIDA -->
+      <div class="xmas-card border-warning p-4 mb-4">
+        <h5 class="fw-bold text-warning mb-3">
+          <i class="bi bi-trophy-fill me-2"></i>Registra Classifica della Sfida
+        </h5>
+        <form @submit.prevent="handleAwardRanking">
+          <div class="mb-3">
+            <label class="form-label small fw-semibold">Seleziona Sfida</label>
+            <select v-model="selectedChallengeId" class="form-select bg-dark text-light border-secondary" required>
+              <option value="" disabled>-- Scegli la sfida da chiudere --</option>
+              <option v-for="c in activeChallenges" :key="c.id" :value="c.id">
+                {{ c.day }} Dicembre - {{ c.title }} [{{ c.status }}]
+              </option>
+            </select>
+          </div>
 
-            <div class="col-md-4">
-              <label class="form-label small fw-semibold">Seleziona Vincitore</label>
-              <select v-model="selectedWinnerUid" class="form-select bg-dark text-light border-secondary" required>
-                <option value="" disabled>-- Scegli l'amico --</option>
-                <option v-for="p in participants" :key="p.uid" :value="p.uid">
-                  {{ p.firstName }} {{ p.lastName }} ({{ p.points }} pt)
-                </option>
-              </select>
+          <div class="row g-2 mb-3">
+            <div v-for="(slot, idx) in RANK_LABELS" :key="idx" class="col-12 col-md-6">
+              <div class="input-group input-group-sm">
+                <span class="input-group-text fw-bold" :class="slot.badge" style="min-width: 115px;">
+                  {{ slot.pos }} ({{ slot.pts }})
+                </span>
+                <select v-model="rankingSlots[idx]" class="form-select bg-dark text-light border-secondary">
+                  <option value="">-- Nessuno --</option>
+                  <option v-for="p in participants" :key="p.uid" :value="p.uid">
+                    {{ p.firstName }} {{ p.lastName }}
+                  </option>
+                </select>
+              </div>
             </div>
+          </div>
+          <p class="small text-white-50 mb-3">
+            * Dal 7° posto in poi vengono assegnati automaticamente 0 pt. Il 1° classificato apparirà nell'Albo d'Oro.
+          </p>
 
-            <div class="col-md-3">
-              <button type="submit" class="btn btn-success w-100 fw-bold" :disabled="validating">
-                <span v-if="validating" class="spinner-border spinner-border-sm me-1"></span>
-                Assegna Punti
-              </button>
-            </div>
-          </form>
+          <button type="submit" class="btn btn-success fw-bold px-4" :disabled="validating">
+            <span v-if="validating" class="spinner-border spinner-border-sm me-1"></span>
+            Conferma Classifica e Assegna Punti
+          </button>
+        </form>
+      </div>
+
+      <!-- 2. GESTIONE PUNTEGGI PARTECIPANTI -->
+      <div class="xmas-card p-4 mb-4">
+        <h5 class="fw-bold text-info mb-3">
+          <i class="bi bi-coin me-2"></i>Gestione Manuale Punti Partecipanti
+        </h5>
+        <div class="table-responsive">
+          <table class="table table-dark table-hover align-middle mb-0">
+            <thead>
+              <tr class="text-white-50 small">
+                <th>Partecipante</th>
+                <th>Saldo Attuale</th>
+                <th class="text-end">Aggiungi / Togli Punti</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="p in participants" :key="p.uid">
+                <td class="fw-semibold">{{ p.firstName }} {{ p.lastName }}</td>
+                <td>
+                  <span class="badge bg-warning text-dark fs-6">{{ p.points }} pt</span>
+                </td>
+                <td class="text-end">
+                  <div class="d-inline-flex align-items-center gap-1">
+                    <button
+                      class="btn btn-outline-danger btn-sm"
+                      :disabled="adjustingUid === p.uid || p.points <= 0"
+                      @click="handleAdjustPoints(p.uid, -1)"
+                    >
+                      -1
+                    </button>
+                    <button
+                      class="btn btn-outline-success btn-sm"
+                      :disabled="adjustingUid === p.uid"
+                      @click="handleAdjustPoints(p.uid, 1)"
+                    >
+                      +1
+                    </button>
+                    <input
+                      v-model.number="customDeltas[p.uid]"
+                      type="number"
+                      class="form-control form-control-sm bg-dark text-light border-secondary text-center"
+                      style="width: 65px;"
+                      placeholder="±pt"
+                    />
+                    <button
+                      class="btn btn-info btn-sm text-dark fw-bold"
+                      :disabled="adjustingUid === p.uid || !customDeltas[p.uid]"
+                      @click="handleAdjustPoints(p.uid, customDeltas[p.uid] || 0); customDeltas[p.uid] = 0"
+                    >
+                      Applica
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       </div>
 
-      <!-- 2. FORM INSERIMENTO / MODIFICA SFIDA -->
-      <div class="card bg-dark text-light border-success border-opacity-50 shadow rounded-4 mb-4">
-        <div class="card-header border-secondary fw-bold d-flex justify-content-between align-items-center">
-          <span>
-            <i class="bi bi-calendar-plus me-2 text-success"></i>
+      <!-- 3. INSERIMENTO / MODIFICA SFIDA CON INTERVALLO ORARIO -->
+      <div class="xmas-card p-4 mb-4">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+          <h5 class="fw-bold text-success mb-0">
+            <i class="bi bi-calendar-plus me-2"></i>
             {{ editingId ? 'Modifica Sfida' : 'Aggiungi Nuova Sfida (1 - 24 Dicembre)' }}
-          </span>
+          </h5>
           <button v-if="editingId" class="btn btn-sm btn-outline-light" @click="resetForm">
             Annulla modifica
           </button>
         </div>
-        <div class="card-body p-4">
-          <form @submit.prevent="saveChallenge" class="row g-3">
-            <div class="col-4 col-md-2">
-              <label class="form-label small fw-semibold">Giorno (Dic)</label>
-              <input
-                v-model.number="formDay"
-                type="number"
-                min="1"
-                max="24"
-                class="form-control bg-dark text-light border-secondary"
-                required
-              />
-            </div>
 
-            <div class="col-8 col-md-7">
-              <label class="form-label small fw-semibold">Titolo Sfida</label>
-              <input
-                v-model="formTitle"
-                type="text"
-                class="form-control bg-dark text-light border-secondary"
-                placeholder="Es. Il maglione più brutto"
-                required
-              />
-            </div>
-
-            <div class="col-12 col-md-3">
-              <label class="form-label small fw-semibold">Punti in palio</label>
-              <input
-                v-model.number="formPoints"
-                type="number"
-                min="5"
-                step="5"
-                class="form-control bg-dark text-light border-secondary"
-                required
-              />
-            </div>
-
-            <div class="col-12">
-              <label class="form-label small fw-semibold">Descrizione / Regole della sfida</label>
-              <textarea
-                v-model="formDescription"
-                rows="2"
-                class="form-control bg-dark text-light border-secondary"
-                placeholder="Spiega cosa devono fare i partecipanti..."
-                required
-              ></textarea>
-            </div>
-
-            <div class="col-12">
-              <button type="submit" class="btn btn-success fw-bold px-4" :disabled="savingChallenge">
-                <span v-if="savingChallenge" class="spinner-border spinner-border-sm me-1"></span>
-                {{ editingId ? 'Salva Modifiche' : 'Aggiungi al Calendario' }}
-              </button>
-            </div>
-          </form>
-        </div>
-      </div>
-
-      <!-- 3. LISTA CALENDARIO SFIDE -->
-      <div class="card bg-dark text-light border-secondary shadow rounded-4 mb-4">
-        <div class="card-header border-secondary fw-bold">
-          <i class="bi bi-list-ol me-2"></i>Calendario Sfide Caricate ({{ challenges.length }} / 24)
-        </div>
-        <div class="card-body p-0">
-          <div v-if="loading" class="p-4 text-center">
-            <div class="spinner-border text-light"></div>
-          </div>
-          <div v-else-if="challenges.length === 0" class="p-4 text-center text-white-50">
-            Nessuna sfida inserita. Usa il form qui sopra per iniziare!
-          </div>
-          <div v-else class="list-group list-group-flush rounded-bottom-4">
-            <div
-              v-for="c in challenges"
-              :key="c.id"
-              class="list-group-item bg-dark text-light border-secondary p-3 d-flex flex-wrap justify-content-between align-items-center gap-3"
-            >
-              <div style="max-width: 550px;">
-                <div class="d-flex align-items-center gap-2 mb-1">
-                  <span class="badge bg-danger">{{ c.day }} Dicembre</span>
-                  <span class="badge bg-warning text-dark">{{ c.rewardPoints }} pt</span>
-                  <span
-                    class="badge"
-                    :class="{
-                      'bg-secondary': c.status === 'pending',
-                      'bg-success': c.status === 'active',
-                      'bg-info text-dark': c.status === 'completed'
-                    }"
-                  >
-                    {{ c.status === 'pending' ? 'In attesa' : c.status === 'active' ? 'Attiva ora' : 'Completata' }}
-                  </span>
-                </div>
-                <h6 class="fw-bold mb-1">{{ c.title }}</h6>
-                <p class="small text-white-50 mb-0">{{ c.description }}</p>
-                <p v-if="c.winnerUid" class="small text-success fw-semibold mt-1 mb-0">
-                  🏆 Vincitore: {{ getParticipantName(c.winnerUid) }}
-                </p>
-              </div>
-
-              <div class="d-flex gap-2">
-                <button
-                  v-if="c.status === 'pending'"
-                  class="btn btn-outline-success btn-sm"
-                  title="Attiva subito e invia email"
-                  @click="handleTriggerNow(c.id)"
-                >
-                  <i class="bi bi-send-fill me-1"></i> Attiva Ora
-                </button>
-                <button class="btn btn-outline-light btn-sm" @click="startEdit(c)">
-                  <i class="bi bi-pencil"></i>
-                </button>
-                <button class="btn btn-outline-danger btn-sm" @click="deleteChallenge(c.id)">
-                  <i class="bi bi-trash"></i>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- 4. INVIO EMAIL DI INVITO (PER CHI NON È ANCORA REGISTRATO) -->
-      <div class="card bg-dark text-light border-info border-opacity-50 shadow rounded-4">
-        <div class="card-header border-secondary fw-bold">
-          <i class="bi bi-envelope-paper-fill me-2 text-info"></i>Invito Web App via Email (Nuovi Partecipanti)
-        </div>
-        <div class="card-body p-4">
-          <div class="mb-3">
-            <label class="form-label small fw-semibold">Indirizzi email dei destinatari</label>
-            <textarea
-              v-model="rawEmails"
-              rows="3"
+        <form @submit.prevent="saveChallenge" class="row g-3">
+          <div class="col-4 col-md-2">
+            <label class="form-label small fw-semibold">Giorno (Dic)</label>
+            <input
+              v-model.number="formDay"
+              type="number"
+              min="1"
+              max="24"
               class="form-control bg-dark text-light border-secondary"
-              placeholder="Incolla gli indirizzi email separati da virgola o a capo (es. luca@gmail.com, giulia@gmail.com)..."
-            ></textarea>
+              required
+            />
           </div>
-          <div class="mb-3">
-            <label class="form-label small fw-semibold">Link della Web App</label>
-            <input v-model="appUrl" type="url" class="form-control bg-dark text-light border-secondary" />
+
+          <div class="col-8 col-md-6">
+            <label class="form-label small fw-semibold">Titolo Sfida</label>
+            <input
+              v-model="formTitle"
+              type="text"
+              class="form-control bg-dark text-light border-secondary"
+              placeholder="Es. Il maglione più brutto"
+              required
+            />
           </div>
-          <div class="mb-3">
-            <label class="form-label small fw-semibold">Messaggio personalizzato (opzionale)</label>
+
+          <div class="col-6 col-md-2">
+            <label class="form-label small fw-semibold">Dalle ore</label>
+            <input
+              v-model="formStartTime"
+              type="text"
+              pattern="^([01]\d|2[0-3]):([0-5]\d)$"
+              class="form-control bg-dark text-light border-secondary"
+              placeholder="10:00"
+            />
+          </div>
+
+          <div class="col-6 col-md-2">
+            <label class="form-label small fw-semibold">Alle ore</label>
+            <input
+              v-model="formEndTime"
+              type="text"
+              pattern="^([01]\d|2[0-3]):([0-5]\d)$"
+              class="form-control bg-dark text-light border-secondary"
+              placeholder="19:30"
+            />
+          </div>
+
+          <div class="col-12">
+            <label class="form-label small fw-semibold">Descrizione / Regole della sfida</label>
             <textarea
-              v-model="customLaunchMsg"
+              v-model="formDescription"
               rows="2"
               class="form-control bg-dark text-light border-secondary"
-              placeholder="Lascia vuoto per usare il messaggio di invito predefinito..."
+              placeholder="Spiega cosa devono fare i partecipanti..."
+              required
             ></textarea>
           </div>
-          <button
-            class="btn btn-info text-dark fw-bold"
-            :disabled="sendingLaunchEmail"
-            @click="handleSendLaunchEmail"
-          >
-            <span v-if="sendingLaunchEmail" class="spinner-border spinner-border-sm me-1"></span>
-            Invia Invito a Registrarsi
-          </button>
+
+          <div class="col-12">
+            <button type="submit" class="btn btn-success fw-bold px-4" :disabled="savingChallenge">
+              <span v-if="savingChallenge" class="spinner-border spinner-border-sm me-1"></span>
+              {{ editingId ? 'Salva Modifiche' : 'Aggiungi al Calendario' }}
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <!-- 4. LISTA CALENDARIO SFIDE -->
+      <div class="xmas-card overflow-hidden mb-4">
+        <div class="p-3 px-4 border-bottom border-secondary fw-bold">
+          <i class="bi bi-list-ol me-2"></i>Calendario Sfide Caricate ({{ challenges.length }} / 24)
         </div>
+        <div v-if="loading" class="p-4 text-center">
+          <div class="spinner-border text-light"></div>
+        </div>
+        <div v-else-if="challenges.length === 0" class="p-4 text-center text-white-50">
+          Nessuna sfida inserita.
+        </div>
+        <div v-else class="list-group list-group-flush">
+          <div
+            v-for="c in challenges"
+            :key="c.id"
+            class="list-group-item bg-transparent text-light border-secondary p-3 px-4 d-flex flex-wrap justify-content-between align-items-center gap-3"
+          >
+            <div style="max-width: 550px;">
+              <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                <span class="badge bg-danger">{{ c.day }} Dicembre</span>
+                <span class="badge bg-dark border border-secondary text-white-50">
+                  ⏰ {{ c.startTime || '10:00' }} – {{ c.endTime || '19:30' }}
+                </span>
+                <span
+                  class="badge"
+                  :class="{
+                    'bg-secondary': c.status === 'pending',
+                    'bg-success': c.status === 'active',
+                    'bg-info text-dark': c.status === 'completed'
+                  }"
+                >
+                  {{ c.status === 'pending' ? 'In attesa' : c.status === 'active' ? 'Attiva ora' : 'Completata' }}
+                </span>
+              </div>
+              <h6 class="fw-bold mb-1">{{ c.title }}</h6>
+              <p class="small text-white-50 mb-0">{{ c.description }}</p>
+              <p v-if="c.winnerUid" class="small text-warning fw-semibold mt-1 mb-0">
+                🏆 1° Classificato: {{ getParticipantName(c.winnerUid) }}
+              </p>
+            </div>
+
+            <div class="d-flex gap-2">
+              <button
+                v-if="c.status === 'pending'"
+                class="btn btn-outline-success btn-sm"
+                @click="handleTriggerNow(c.id)"
+              >
+                <i class="bi bi-send-fill me-1"></i> Attiva Ora
+              </button>
+              <button class="btn btn-outline-light btn-sm" @click="startEdit(c)">
+                <i class="bi bi-pencil"></i>
+              </button>
+              <button class="btn btn-outline-danger btn-sm" @click="deleteChallenge(c.id)">
+                <i class="bi bi-trash"></i>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 5. INVIO EMAIL INVITO NUOVI PARTECIPANTI -->
+      <div class="xmas-card p-4 mb-4">
+        <h5 class="fw-bold text-info mb-3">
+          <i class="bi bi-envelope-paper-fill me-2"></i>Invito Web App via Email (Nuovi Partecipanti)
+        </h5>
+        <div class="mb-3">
+          <label class="form-label small fw-semibold">Indirizzi email dei destinatari</label>
+          <textarea
+            v-model="rawEmails"
+            rows="3"
+            class="form-control bg-dark text-light border-secondary"
+            placeholder="Incolla gli indirizzi email separati da virgola o a capo (es. luca@gmail.com, giulia@gmail.com)..."
+          ></textarea>
+        </div>
+        <div class="mb-3">
+          <label class="form-label small fw-semibold">Link della Web App</label>
+          <input v-model="appUrl" type="url" class="form-control bg-dark text-light border-secondary" />
+        </div>
+        <div class="mb-3">
+          <label class="form-label small fw-semibold">Messaggio personalizzato (opzionale)</label>
+          <textarea
+            v-model="customLaunchMsg"
+            rows="2"
+            class="form-control bg-dark text-light border-secondary"
+            placeholder="Lascia vuoto per usare il messaggio di invito predefinito..."
+          ></textarea>
+        </div>
+        <button
+          class="btn btn-info text-dark fw-bold"
+          :disabled="sendingLaunchEmail"
+          @click="handleSendLaunchEmail"
+        >
+          <span v-if="sendingLaunchEmail" class="spinner-border spinner-border-sm me-1"></span>
+          Invia Invito a Registrarsi
+        </button>
+      </div>
+
+      <!-- 6. ZONA PERICOLO: FORMATTAZIONE PRE-LANCIO -->
+      <div class="xmas-card border-danger p-4">
+        <h5 class="fw-bold text-danger mb-2">
+          <i class="bi bi-exclamation-octagon-fill me-2"></i>Formattazione Dati di Test (Pre-Lancio Ufficiale)
+        </h5>
+        <p class="small text-white-50 mb-3">
+          Pulisce tutti i dati creati durante le prove (elimina gli utenti fittizi <code>mock_user_*</code>, azzera i punti e i bonus, rimuove l'estrazione di test e riporta le sfide caricate allo stato "In attesa").
+        </p>
+        <button class="btn btn-outline-danger fw-bold" :disabled="resettingGame" @click="handleResetForLaunch">
+          <span v-if="resettingGame" class="spinner-border spinner-border-sm me-1"></span>
+          Formatta Tutto per il Lancio Ufficiale
+        </button>
       </div>
     </div>
   </div>

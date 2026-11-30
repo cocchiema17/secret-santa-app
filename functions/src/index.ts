@@ -510,18 +510,18 @@ async function activateChallengeAndNotify(challengeDoc: admin.firestore.Document
       <h2 style="color: #1b4332; text-align: center;">🔔 Nuova Sfida Giornaliera (Giorno ${data.day} Dicembre)!</h2>
       <div style="background-color: #f8f9fa; padding: 15px; border-radius: 8px; margin: 20px 0;">
         <h3 style="margin-top: 0; color: #c1121f;">${data.title}</h3>
-        <p style="font-weight: bold; color: #d97706; margin-bottom: 0;">🏆 In palio: ${data.rewardPoints} punti</p>
+        <p style="font-weight: bold; color: #d97706; margin-bottom: 0;">🏆 Fai più punti possibili</p>
       </div>
       <div style="text-align: center; margin: 25px 0;">
         <a href="${appUrl}" style="background-color: #c1121f; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 8px; font-weight: bold;">
-          Vai all'App per scoprire la sfida e partecipare!
+          Vai sull'App per scoprire la sfida!
         </a>
       </div>
     </div>
   `
 
   return await sendEmailToAllUsers(
-    `🎄 Sfida del ${data.day} Dicembre: ${data.title} (+${data.rewardPoints} pt)`,
+    `🎄 Sfida del ${data.day} Dicembre: ${data.title}`,
     html
   )
 }

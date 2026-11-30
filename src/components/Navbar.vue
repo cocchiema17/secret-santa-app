@@ -41,6 +41,11 @@ async function handleLogout() {
               <i class="bi bi-stars me-1"></i> I miei Indizi
             </RouterLink>
           </li>
+          <li v-if="authStore.profile?.isAdmin || new Date() >= new Date('2026-12-06T00:00:00+01:00')" class="nav-item">
+            <RouterLink class="nav-link" active-class="active fw-semibold" to="/shop">
+              <i class="bi bi-shop me-1"></i> Mercatino
+            </RouterLink>
+          </li>
           <li v-if="authStore.profile?.isAdmin" class="nav-item">
             <RouterLink class="nav-link text-warning" active-class="active fw-semibold" to="/validate">
               <i class="bi bi-shield-check me-1"></i> Valida Sfide (Admin)

@@ -568,10 +568,20 @@ export const planDailyRandomChallenge = onSchedule(
 
     if (snap.empty) return
 
-    // Calcola un orario casuale tra le 10:00 e le 19:30 di oggi
-    const randomHour = Math.floor(Math.random() * 10) + 10 // 10..19
-    const randomMinute = Math.floor(Math.random() * 60)
-    const releaseDate = new Date(now.getFullYear(), 11, todayDay, randomHour, randomMinute, 0)
+    const data = snap.docs[0].data()
+    // Default stabilito: 09:00 - 19:00
+    const startStr : string = data.startTime || '09:00'
+    const endStr : string = data.endTime || '19:00'
+
+    const [startH, startM] = startStr.split(':').map(Number)
+    const [endH, endM] = endStr.split(':').map(Number)
+
+    const startTotalMin = startH * 60 + startM
+    const endTotalMin = Math.max(startTotalMin + 1, endH * 60 + endM)
+    const randomTotalMin = Math.floor(Math.random() * (endTotalMin - startTotalMin + 1)) + startTotalMin
+    const releaseHour = Math.floor(randomTotalMin / 60)
+    const releaseMinute = randomTotalMin % 60
+    const releaseDate = new Date(now.getFullYear(), 11, todayDay, releaseHour, releaseMinute, 0)
 
     await snap.docs[0].ref.update({
       scheduledReleaseAt: admin.firestore.Timestamp.fromDate(releaseDate)
@@ -605,3 +615,196 @@ export const checkAndReleaseChallenge = onSchedule(
     }
   }
 )
+
+/**
+ * A. MODIFICA MANUALE PUNTEGGIO DI QUALSIASI PARTECIPANTE (Solo Admin)
+ */
+export const adjustUserPoints = onCall(async (request) => {
+  await assertIsAdmin(request.auth?.uid)
+
+  const { targetUid, delta } = request.data as { targetUid: string; delta: number }
+  if (!targetUid || typeof delta !== 'number' || delta === 0) {
+    throw new HttpsError('invalid-argument', 'Parametri non validi.')
+  }
+
+  const userRef = db.collection('users').doc(targetUid)
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(userRef)
+    if (!snap.exists) {
+      throw new HttpsError('not-found', 'Utente non trovato.')
+    }
+    const current = snap.data()?.points || 0
+    const updated = Math.max(0, current + delta)
+    tx.update(userRef, { points: updated })
+  })
+
+  return { success: true }
+})
+
+/**
+ * B. ASSEGNA PUNTEGGI DA CLASSIFICA SFIDA (1°:4pt, 2°:3pt, 3°:2pt, 4°-6°:1pt, 7°+:0pt)
+ */
+export const awardChallengeRanking = onCall(async (request) => {
+  await assertIsAdmin(request.auth?.uid)
+
+  const { challengeId, rankedUids } = request.data as {
+    challengeId: string
+    rankedUids: string[]
+  }
+
+  if (!challengeId || !Array.isArray(rankedUids) || rankedUids.length === 0) {
+    throw new HttpsError('invalid-argument', 'Classifica non valida.')
+  }
+
+  const getPointsForRank = (index: number): number => {
+    if (index === 0) return 4
+    if (index === 1) return 3
+    if (index === 2) return 2
+    if (index >= 3 && index <= 5) return 1
+    return 0
+  }
+
+  await db.runTransaction(async (tx) => {
+    const challengeRef = db.collection('challenges').doc(challengeId)
+    const challengeSnap = await tx.get(challengeRef)
+    if (!challengeSnap.exists) {
+      throw new HttpsError('not-found', 'Sfida non trovata.')
+    }
+
+    // Leggi tutti i profili coinvolti nella classifica
+    const userRefs = rankedUids.map((uid) => db.collection('users').doc(uid))
+    const userSnaps = await Promise.all(userRefs.map((ref) => tx.get(ref)))
+
+    userSnaps.forEach((uSnap, idx) => {
+      if (!uSnap.exists) return
+      const basePts = getPointsForRank(idx)
+      const hasDouble = uSnap.data()?.activeBonuses?.doublePoints === true
+      const finalPts = hasDouble && basePts > 0 ? basePts * 2 : basePts
+
+      const updates: Record<string, any> = {}
+      if (finalPts > 0) {
+        updates.points = admin.firestore.FieldValue.increment(finalPts)
+      }
+      // Consuma il bonus Punti Doppi se era attivo
+      if (hasDouble) {
+        updates['activeBonuses.doublePoints'] = false
+      }
+
+      if (Object.keys(updates).length > 0) {
+        tx.update(uSnap.ref, updates)
+      }
+    })
+
+    // Chiude la sfida salvando il 1° classificato come winnerUid per l'Albo d'Oro
+    tx.update(challengeRef, {
+      status: 'completed',
+      winnerUid: rankedUids[0],
+      ranking: rankedUids
+    })
+  })
+
+  return { success: true }
+})
+
+/**
+ * C. ACQUISTO OGGETTO BONUS AL MERCATINO DI NATALE
+ */
+export const buyShopItem = onCall(async (request) => {
+  const uid = request.auth?.uid
+  if (!uid) {
+    throw new HttpsError('unauthenticated', 'Devi effettuare il login.')
+  }
+
+  // Controllo apertura negozio (dal 06/12/2026 per non-admin)
+  const { itemId } = request.data as { itemId: string }
+
+  const CATALOG: Record<string, { name: string; cost: number }> = {
+    double_points: { name: 'Punti Doppi (Prossima Sfida)', cost: 6 }
+  }
+
+  const item = CATALOG[itemId]
+  if (!item) {
+    throw new HttpsError('not-found', 'Oggetto non disponibile nel mercatino.')
+  }
+
+  const userRef = db.collection('users').doc(uid)
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(userRef)
+    if (!snap.exists) {
+      throw new HttpsError('not-found', 'Profilo non trovato.')
+    }
+
+    const data = snap.data()!
+    const isAdmin = data.isAdmin === true
+    const shopOpenDate = new Date('2026-12-06T00:00:00+01:00')
+    if (!isAdmin && new Date() < shopOpenDate) {
+      throw new HttpsError('failed-precondition', 'Il Mercatino di Natale apre il 6 Dicembre 2026!')
+    }
+
+    const currentPoints = data.points || 0
+    if (currentPoints < item.cost) {
+      throw new HttpsError('failed-precondition', 'Punti insufficienti per questo acquisto.')
+    }
+
+    if (itemId === 'double_points' && data.activeBonuses?.doublePoints) {
+      throw new HttpsError('already-exists', 'Hai già il bonus Punti Doppi attivo per la prossima sfida!')
+    }
+
+    tx.update(userRef, {
+      points: currentPoints - item.cost,
+      'activeBonuses.doublePoints': true
+    })
+  })
+
+  return { success: true, message: `Hai acquistato "${item.name}"!` }
+})
+
+/**
+ * D. FORMATTAZIONE / RESET COMPLETO PRE-LANCIO (Solo Admin)
+ */
+export const resetGameForLaunch = onCall(async (request) => {
+  await assertIsAdmin(request.auth?.uid)
+
+  const batch = db.batch()
+
+  // 1. Elimina tutti gli abbinamenti segreti
+  const secretsSnap = await db.collection('secrets').get()
+  secretsSnap.forEach((d) => batch.delete(d.ref))
+
+  // 2. Resetta lo stato dell'estrazione
+  batch.set(db.collection('gameConfig').doc('status'), {
+    isExtracted: false,
+    resetAt: admin.firestore.FieldValue.serverTimestamp()
+  })
+
+  // 3. Elimina utenti fittizi (mock_user_*) e azzera punti/bonus degli utenti reali
+  const usersSnap = await db.collection('users').get()
+  usersSnap.forEach((d) => {
+    if (d.id.startsWith('mock_user_')) {
+      batch.delete(d.ref)
+    } else {
+      batch.update(d.ref, {
+        points: 0,
+        activeBonuses: {}
+      })
+    }
+  })
+
+  // 4. Riporta tutte le sfide allo stato 'pending' rimuovendo vincitori e classifiche di test
+  const challengesSnap = await db.collection('challenges').get()
+  challengesSnap.forEach((d) => {
+    batch.update(d.ref, {
+      status: 'pending',
+      winnerUid: admin.firestore.FieldValue.delete(),
+      ranking: admin.firestore.FieldValue.delete(),
+      scheduledReleaseAt: admin.firestore.FieldValue.delete(),
+      activatedAt: admin.firestore.FieldValue.delete()
+    })
+  })
+
+  await batch.commit()
+  return {
+    success: true,
+    message: 'Reset completato! Utenti fittizi rimossi, punti azzerati, estrazione e sfide riportate allo stato iniziale.'
+  }
+})

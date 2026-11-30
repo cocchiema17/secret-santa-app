@@ -8,7 +8,7 @@ import Navbar from '@/components/Navbar.vue'
 
 interface TargetHint {
   id: string
-  level: 'ambito' | 'specifico'
+  level: 'ambito' | 'suggerimento' | 'specifico'
   cost: number
   unlocked: boolean
   text: string | null
@@ -33,7 +33,6 @@ interface ChallengeItem {
   day: number
   title: string
   description: string
-  rewardPoints: number
   status: 'pending' | 'active' | 'completed'
   winnerUid?: string
 }
@@ -322,9 +321,19 @@ onUnmounted(() => {
                 <div>
                   <span
                     class="badge rounded-pill mb-1"
-                    :class="hint.level === 'ambito' ? 'bg-info text-dark' : 'bg-warning text-dark'"
+                    :class="{
+                      'bg-info text-dark': hint.level === 'ambito',
+                      'bg-light text-dark': hint.level === 'suggerimento',
+                      'bg-warning text-dark': hint.level === 'specifico'
+                    }"
                   >
-                    {{ hint.level === 'ambito' ? 'Ambito Generale' : 'Indizio Specifico' }}
+                    {{
+                      hint.level === 'ambito'
+                        ? 'Ambito Generale'
+                        : hint.level === 'suggerimento'
+                          ? 'Suggerimento'
+                          : 'Indizio Specifico'
+                    }}
                   </span>
 
                   <p v-if="hint.unlocked" class="mb-0 fs-5 fw-semibold text-white">
@@ -433,7 +442,7 @@ onUnmounted(() => {
 
         <div class="d-flex flex-wrap gap-2">
           <button class="btn btn-outline-info btn-sm" :disabled="adminLoading" @click="handleSeedMockUsers">
-            <i class="bi bi-people-fill me-1"></i> 1. Genera 4 Amici Fittizi
+            <i class="bi bi-people-fill me-1"></i> 1. Genera Amici Fittizi
           </button>
           <button class="btn btn-outline-warning btn-sm" :disabled="adminLoading" @click="handleAddTestPoints">
             <i class="bi bi-plus-circle me-1"></i> 2. Aggiungimi +50 Punti Test

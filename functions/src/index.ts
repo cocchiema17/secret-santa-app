@@ -16,7 +16,7 @@ setGlobalOptions({ region: 'europe-west1' })
 
 export interface HintItem {
   id: string
-  level: 'ambito' | 'specifico'
+  level: 'ambito' | 'suggerimento' | 'specifico'
   text: string
   cost: number
 }
@@ -201,37 +201,6 @@ export const unlockHint = onCall(async (request) => {
 })
 
 /**
- * 4. ASSEGNA PUNTI PER UNA SFIDA (Pagina /validate - solo Admin)
- */
-export const awardChallengePoints = onCall(async (request) => {
-  await assertIsAdmin(request.auth?.uid)
-
-  const { winnerUid, points, challengeId } = request.data as {
-    winnerUid: string
-    points: number
-    challengeId?: string
-  }
-
-  if (!winnerUid || typeof points !== 'number' || points <= 0) {
-    throw new HttpsError('invalid-argument', 'Parametri non validi.')
-  }
-
-  const winnerRef = db.collection('users').doc(winnerUid)
-  await winnerRef.update({
-    points: admin.firestore.FieldValue.increment(points)
-  })
-
-  if (challengeId) {
-    const challengeRef = db.collection('challenges').doc(challengeId)
-    await challengeRef.update({
-      completedBy: admin.firestore.FieldValue.arrayUnion(winnerUid)
-    })
-  }
-
-  return { success: true }
-})
-
-/**
  * 5. HELPER DI TEST: CREA UTENTI FITTIZI CON INDIZI PRECOMPILATI
  */
 export const seedMockUsers = onCall(async (request) => {
@@ -243,10 +212,11 @@ export const seedMockUsers = onCall(async (request) => {
       firstName: 'Luca',
       lastName: 'Bianchi',
       email: 'luca.test@esempio.it',
-      points: 50,
+      points: 0,
       preferences: [
-        { id: 'h1', level: 'ambito', text: 'Tecnologia e gadget da scrivania', cost: 15 },
-        { id: 'h2', level: 'specifico', text: 'Un supporto magnetico per telefono o luce LED monitor', cost: 30 }
+        { id: 'h1', level: 'ambito', text: 'Tecnologia e gadget da scrivania', cost: 3 },
+        { id: 'h2', level: 'suggerimento', text: 'Un qualcosa che illumini la mia tana', cost: 6 },
+        { id: 'h3', level: 'specifico', text: 'Una tazza termica da viaggio o set di tè particolari', cost: 10 }
       ]
     },
     {
@@ -254,10 +224,11 @@ export const seedMockUsers = onCall(async (request) => {
       firstName: 'Giulia',
       lastName: 'Verdi',
       email: 'giulia.test@esempio.it',
-      points: 40,
+      points: 0,
       preferences: [
-        { id: 'h1', level: 'ambito', text: 'Cucina e bevande calde', cost: 15 },
-        { id: 'h2', level: 'specifico', text: 'Una tazza termica da viaggio o set di tè particolari', cost: 30 }
+        { id: 'h1', level: 'ambito', text: 'Trucchi', cost: 3 },
+        { id: 'h2', level: 'suggerimento', text: 'Un trucco per il viso che mi fa sembrare più giovane', cost: 6 },
+        { id: 'h3', level: 'specifico', text: 'Un kit di trucco professionale con palette e pennelli', cost: 10 }
       ]
     },
     {
@@ -265,10 +236,11 @@ export const seedMockUsers = onCall(async (request) => {
       firstName: 'Marco',
       lastName: 'Neri',
       email: 'marco.test@esempio.it',
-      points: 20,
+      points: 0,
       preferences: [
-        { id: 'h1', level: 'ambito', text: 'Giochi da tavolo e carte', cost: 15 },
-        { id: 'h2', level: 'specifico', text: 'Un gioco di carte veloce da fare in gruppo (tipo Exploding Kittens)', cost: 30 }
+        { id: 'h1', level: 'ambito', text: 'Libri e cancelleria', cost: 3 },
+        { id: 'h2', level: 'suggerimento', text: 'Un libro di ricette o un’agenda di planning', cost: 6 },
+        { id: 'h3', level: 'specifico', text: 'Un set di penne stilografiche di qualità', cost: 10 }
       ]
     },
     {
@@ -276,10 +248,11 @@ export const seedMockUsers = onCall(async (request) => {
       firstName: 'Sara',
       lastName: 'Russo',
       email: 'sara.test@esempio.it',
-      points: 60,
+      points: 0,
       preferences: [
-        { id: 'h1', level: 'ambito', text: 'Libri e cancelleria', cost: 15 },
-        { id: 'h2', level: 'specifico', text: 'Un romanzo thriller o un’agenda Moleskine 2027', cost: 30 }
+        { id: 'h1', level: 'ambito', text: 'Tecnologia e gadget da scrivania', cost: 3 },
+        { id: 'h2', level: 'suggerimento', text: 'Un computer portatile o una tastiera meccanica', cost: 6 },
+        { id: 'h3', level: 'specifico', text: 'Un mouse wireless con sensibilità personalizzabile', cost: 10 }
       ]
     },
     {
@@ -287,87 +260,11 @@ export const seedMockUsers = onCall(async (request) => {
       firstName: 'Alessandro',
       lastName: 'Ferrari',
       email: 'alessandro.test@esempio.it',
-      points: 30,
+      points: 0,
       preferences: [
-        { id: 'h1', level: 'ambito', text: 'Sport e attivita’ all’aperto', cost: 15 },
-        { id: 'h2', level: 'specifico', text: 'Un paio di guanti da tennis o una racchetta professionale', cost: 30 }
-      ]
-    },
-    {
-      uid: 'mock_user_6',
-      firstName: 'Chiara',
-      lastName: 'Romano',
-      email: 'chiara.test@esempio.it',
-      points: 45,
-      preferences: [
-        { id: 'h1', level: 'ambito', text: 'Moda e accessori', cost: 15 },
-        { id: 'h2', level: 'specifico', text: 'Una borsa da viaggio o un set di creme per il viso', cost: 30 }
-      ]
-    },
-    {
-      uid: 'mock_user_7',
-      firstName: 'Davide',
-      lastName: 'Gallo',
-      email: 'davide.test@esempio.it',
-      points: 55,
-      preferences: [
-        { id: 'h1', level: 'ambito', text: 'Viaggi e turismo', cost: 15 },
-        { id: 'h2', level: 'specifico', text: 'Un viaggio weekend in un luogo incantevole o un tour culturale', cost: 30 }
-      ]
-    },
-    {
-      uid: 'mock_user_8',
-      firstName: 'Elena',
-      lastName: 'Costa',
-      email: 'elena.test@esempio.it',
-      points: 50,
-      preferences: [
-        { id: 'h1', level: 'ambito', text: 'Salute e benessere', cost: 15 },
-        { id: 'h2', level: 'specifico', text: 'Un abbonamento a un centro fitness o una sessione di massaggi', cost: 30 }
-      ]
-    },
-    {
-      uid: 'mock_user_9',
-      firstName: 'Francesco',
-      lastName: 'Marini',
-      email: 'francesco.test@esempio.it',
-      points: 40,
-      preferences: [
-        { id: 'h1', level: 'ambito', text: 'Tecnologia e gaming', cost: 15 },
-        { id: 'h2', level: 'specifico', text: 'Un videogioco di successo o un accessorio per gaming', cost: 30 }
-      ]
-    },
-    {
-      uid: 'mock_user_10',
-      firstName: 'Martina',
-      lastName: 'Conti',
-      email: 'martina.test@esempio.it',
-      points: 45,
-      preferences: [
-        { id: 'h1', level: 'ambito', text: 'Moda e accessori', cost: 15 },
-        { id: 'h2', level: 'specifico', text: 'Una borsa da viaggio o un set di creme per il viso', cost: 30 }
-      ]
-    },
-    {
-      uid: 'mock_user_11',
-      firstName: 'Lorenzo',
-      lastName: 'Rossi',
-      email: 'lorenzo.test@esempio.it',
-      points: 50,
-      preferences: [
-        { id: 'h1', level: 'ambito', text: 'Viaggi e turismo', cost: 15 },
-        { id: 'h2', level: 'specifico', text: 'Un viaggio weekend in un luogo incantevole o un tour culturale', cost: 30 }
-      ]
-    },
-    {
-      uid: 'mock_user_12',
-      firstName: 'Giulia',
-      lastName: 'Bianchi',
-      email: 'giulia.test@esempio.it',
-      points: 45,
-      preferences: [
-        { id: 'h1', level: 'ambito', text: 'Moda e accessori', cost: 15 },
-        { id: 'h2', level: 'specifico', text: 'Una borsa da viaggio o un set di creme per il viso', cost: 30 }
+        { id: 'h1', level: 'ambito', text: 'Viaggi e avventura', cost: 3 },
+        { id: 'h2', level: 'suggerimento', text: 'Un viaggio in un posto che mi ispira', cost: 6 },
+        { id: 'h3', level: 'specifico', text: 'Un backpack da viaggio di alta qualità', cost: 10 }
       ]
     }
   ]
@@ -510,7 +407,7 @@ async function activateChallengeAndNotify(challengeDoc: admin.firestore.Document
       <h2 style="color: #1b4332; text-align: center;">🔔 Nuova Sfida Giornaliera (Giorno ${data.day} Dicembre)!</h2>
       <div style="background-color: #f8f9fa; padding: 15px; border-radius: 8px; margin: 20px 0;">
         <h3 style="margin-top: 0; color: #c1121f;">${data.title}</h3>
-        <p style="font-weight: bold; color: #d97706; margin-bottom: 0;">🏆 Fai più punti possibili</p>
+        <p style="font-weight: bold; color: #d97706; margin-bottom: 0;">🏆 Punti in palio per i primi 6 classificati</p>
       </div>
       <div style="text-align: center; margin: 25px 0;">
         <a href="${appUrl}" style="background-color: #c1121f; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 8px; font-weight: bold;">

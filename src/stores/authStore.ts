@@ -18,7 +18,7 @@ export interface UserProfile {
   email: string
   points: number
   isAdmin: boolean
-  preferences: Array<{ id: string; level: 'ambito' | 'specifico'; text: string; cost?: number }>
+  preferences: Array<{ id: string; level: 'ambito' | "suggerimento" |'specifico'; text: string; cost?: number }>
 }
 
 export const useAuthStore = defineStore('auth', () => {

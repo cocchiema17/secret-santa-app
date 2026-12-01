@@ -474,10 +474,10 @@ export const triggerChallengeNow = onCall(
 )
 
 /**
- * 9. SCHEDULER AUTOMATICO: OGNI GIORNO ALLE 08:00 IMPOSTA UN ORARIO RANDOMICO (09:00 - 19:00 ora italiana)
+ * 9. SCHEDULER AUTOMATICO: OGNI GIORNO ALLE 07:00 IMPOSTA UN ORARIO RANDOMICO (09:00 - 19:00 ora italiana)
  */
 export const planDailyRandomChallenge = onSchedule(
-  { schedule: '0 8 * * *', timeZone: 'Europe/Rome' },
+  { schedule: '0 7 * * *', timeZone: 'Europe/Rome' },
   async () => {
     // Ricava anno, mese e giorno correnti nel fuso orario di Roma
     const romeDateStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Rome' }) // formato "YYYY-MM-DD"
@@ -526,11 +526,11 @@ export const planDailyRandomChallenge = onSchedule(
 )
 
 /**
- * 10. SCHEDULER AUTOMATICO: OGNI 15 MINUTI CONTROLLA SE È ORA DI RILASCIARE LA SFIDA
+ * 10. SCHEDULER AUTOMATICO: OGNI 15 MINUTI CONTROLLA SE È ORA DI RILASCIARE LA SFIDA A PARTIRE DALLE 08:00 FINO ALLE 23:00 (ora italiana)
  */
 export const checkAndReleaseChallenge = onSchedule(
   {
-    schedule: '*/15 9-23 * * *',
+    schedule: '*/15 8-23 * * *',
     timeZone: 'Europe/Rome',
     secrets: [smtpUser, smtpPass]
   },

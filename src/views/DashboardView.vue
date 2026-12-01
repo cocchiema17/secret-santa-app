@@ -334,6 +334,34 @@ onUnmounted(() => {
                     : 'border-secondary bg-black bg-opacity-25'
                 "
               >
+                <!-- PARTE SINISTRA: Badge livello e testo indizio -->
+                <div>
+                  <span
+                    class="badge rounded-pill mb-1"
+                    :class="{
+                      'bg-info text-dark': hint.level === 'ambito',
+                      'bg-light text-dark': hint.level === 'suggerimento',
+                      'bg-warning text-dark': hint.level === 'specifico'
+                    }"
+                  >
+                    {{
+                      hint.level === 'ambito'
+                        ? 'Ambito Generale'
+                        : hint.level === 'suggerimento'
+                          ? 'Suggerimento'
+                          : 'Indizio Specifico'
+                    }}
+                  </span>
+
+                  <p v-if="hint.unlocked" class="mb-0 fs-5 fw-semibold text-white">
+                    "{{ hint.text }}"
+                  </p>
+                  <p v-else class="mb-0 text-white-50 fst-italic">
+                    <i class="bi bi-lock-fill me-1"></i> Contenuto nascosto — Sblocca per rivelare
+                  </p>
+                </div>
+
+                <!-- PARTE DESTRA: Stato / Pulsante Sblocca (QUESTO È IL BLOCCO DA AGGIORNARE) -->
                 <div>
                   <span v-if="hint.unlocked" class="badge bg-success px-3 py-2 rounded-pill">
                     <i class="bi bi-unlock-fill me-1"></i> Sbloccato
@@ -345,21 +373,6 @@ onUnmounted(() => {
                   >
                     <i class="bi bi-lock-fill me-1"></i> Sblocca prima il precedente
                   </button>
-                  <button
-                    v-else
-                    class="btn btn-warning fw-bold rounded-pill px-3"
-                    :disabled="unlockingId === hint.id || (authStore.profile?.points ?? 0) < hint.cost"
-                    @click="handleUnlockHint(hint)"
-                  >
-                    <span v-if="unlockingId === hint.id" class="spinner-border spinner-border-sm me-1"></span>
-                    Sblocca ({{ hint.cost }} pt)
-                  </button>
-                </div>
-
-                <div>
-                  <span v-if="hint.unlocked" class="badge bg-success px-3 py-2 rounded-pill">
-                    <i class="bi bi-unlock-fill me-1"></i> Sbloccato
-                  </span>
                   <button
                     v-else
                     class="btn btn-warning fw-bold rounded-pill px-3"

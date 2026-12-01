@@ -59,7 +59,7 @@ const adjustingUid = ref<string | null>(null)
 
 // Form Email Invito
 const appUrl = ref(window.location.origin)
-const rawEmails = ref('')
+const emailSubject = ref('')
 const customLaunchMsg = ref('')
 const sendingLaunchEmail = ref(false)
 
@@ -244,30 +244,9 @@ async function handleAwardRanking() {
   }
 }
 
-// --- 4. INVIO EMAIL INVITO ---
+// --- 4. INVIO EMAIL A TUTTI I PARTECIPANTI ---
 async function handleSendLaunchEmail() {
-  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-  const rawTokens = rawEmails.value
-    .split(/[\s,;]+/)
-    .map((e) => e.trim())
-    .filter((e) => e.length > 0)
-
-  if (rawTokens.length === 0) {
-    feedback.value = { type: 'danger', text: 'Inserisci almeno un indirizzo email.' }
-    return
-  }
-
-  const invalidEntries = rawTokens.filter((e) => !emailRegex.test(e))
-  if (invalidEntries.length > 0) {
-    feedback.value = {
-      type: 'danger',
-      text: `Indirizzi email non validi rilevati: ${invalidEntries.join(', ')}`
-    }
-    return
-  }
-
-  const uniqueEmails = [...new Set(rawTokens.map((e) => e.toLowerCase()))]
-  if (!confirm(`Inviare l’email di invito a ${uniqueEmails.length} indirizzi validi?`)) return
+  if (!confirm(`Inviare questa comunicazione email a tutti i ${participants.value.length} partecipanti registrati?`)) return
 
   sendingLaunchEmail.value = true
   feedback.value = null
@@ -275,12 +254,13 @@ async function handleSendLaunchEmail() {
     const launchFn = httpsCallable(functions, 'sendAppLaunchEmail')
     const res = await launchFn({
       appUrl: appUrl.value,
-      recipientEmails: uniqueEmails,
+      subject: emailSubject.value.trim(),
       customMessage: customLaunchMsg.value.trim()
     })
     const data = res.data as { message: string }
     feedback.value = { type: 'success', text: data.message }
-    rawEmails.value = ''
+    emailSubject.value = ''
+    customLaunchMsg.value = ''
   } catch (err: any) {
     feedback.value = { type: 'danger', text: err.message }
   } finally {
@@ -575,40 +555,47 @@ onMounted(loadData)
         </div>
       </div>
 
-      <!-- 5. INVIO EMAIL INVITO NUOVI PARTECIPANTI -->
+      <!-- 5. INVIO COMUNICAZIONE EMAIL A TUTTI I PARTECIPANTI REGISTRATI -->
       <div class="xmas-card p-4 mb-4">
-        <h5 class="fw-bold text-info mb-3">
-          <i class="bi bi-envelope-paper-fill me-2"></i>Invito Web App via Email (Nuovi Partecipanti)
+        <h5 class="fw-bold text-info mb-1">
+          <i class="bi bi-envelope-paper-fill me-2"></i>Invia Comunicazione a Tutti i Partecipanti
         </h5>
+        <p class="small text-white-50 mb-3">
+          L'email verrà inviata automaticamente a tutti i <strong>{{ participants.length }}</strong> utenti registrati nel database.
+        </p>
+
         <div class="mb-3">
-          <label class="form-label small fw-semibold">Indirizzi email dei destinatari</label>
+          <label class="form-label small fw-semibold">Oggetto dell'email (opzionale)</label>
+          <input
+            v-model="emailSubject"
+            type="text"
+            class="form-control bg-dark text-light border-secondary"
+            placeholder="Es. 🎪 Apertura Mercatino di Natale / Avviso importante..."
+          />
+        </div>
+
+        <div class="mb-3">
+          <label class="form-label small fw-semibold">Messaggio</label>
           <textarea
-            v-model="rawEmails"
+            v-model="customLaunchMsg"
             rows="3"
             class="form-control bg-dark text-light border-secondary"
-            placeholder="Incolla gli indirizzi email separati da virgola o a capo (es. luca@gmail.com, giulia@gmail.com)..."
+            placeholder="Scrivi qui l'annuncio per tutti i partecipanti (es. apertura Mercatino il 6 dicembre, aggiornamento regole, ecc.)..."
           ></textarea>
         </div>
+
         <div class="mb-3">
           <label class="form-label small fw-semibold">Link della Web App</label>
           <input v-model="appUrl" type="url" class="form-control bg-dark text-light border-secondary" />
         </div>
-        <div class="mb-3">
-          <label class="form-label small fw-semibold">Messaggio personalizzato (opzionale)</label>
-          <textarea
-            v-model="customLaunchMsg"
-            rows="2"
-            class="form-control bg-dark text-light border-secondary"
-            placeholder="Lascia vuoto per usare il messaggio di invito predefinito..."
-          ></textarea>
-        </div>
+
         <button
           class="btn btn-info text-dark fw-bold"
           :disabled="sendingLaunchEmail"
           @click="handleSendLaunchEmail"
         >
           <span v-if="sendingLaunchEmail" class="spinner-border spinner-border-sm me-1"></span>
-          Invia Invito a Registrarsi
+          Invia Email a Tutti ({{ participants.length }})
         </button>
       </div>
 

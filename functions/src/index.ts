@@ -170,7 +170,7 @@ export const getMySecretTarget = onCall(async (request) => {
 })
 
 /**
- * 3. SBLOCCA UN INDIZIO SPENDENDO I PUNTI (Transazione sicura)
+ * 3. SBLOCCA UN INDIZIO SPENDENDO I PUNTI (Transazione sicura + ordine sequenziale)
  */
 export const unlockHint = onCall(async (request) => {
   const uid = request.auth?.uid
@@ -181,6 +181,12 @@ export const unlockHint = onCall(async (request) => {
   const hintId = request.data?.hintId as string
   if (!hintId) {
     throw new HttpsError('invalid-argument', 'ID indizio mancante.')
+  }
+
+  const LEVEL_ORDER: Record<string, number> = {
+    ambito: 1,
+    suggerimento: 2,
+    specifico: 3
   }
 
   const userRef = db.collection('users').doc(uid)
@@ -211,6 +217,20 @@ export const unlockHint = onCall(async (request) => {
     const targetHint = targetPrefs.find((h) => h.id === hintId)
     if (!targetHint) {
       throw new HttpsError('not-found', 'Indizio non trovato.')
+    }
+
+    // Controllo ordine sequenziale: verifica che tutti gli indizi di livello inferiore siano già sbloccati
+    const currentOrder = LEVEL_ORDER[targetHint.level] ?? 1
+    const hasLockedPrevious = targetPrefs.some((h) => {
+      const hOrder = LEVEL_ORDER[h.level] ?? 1
+      return hOrder < currentOrder && !unlockedHints.includes(h.id)
+    })
+
+    if (hasLockedPrevious) {
+      throw new HttpsError(
+        'failed-precondition',
+        'Devi prima sbloccare gli indizi di livello precedente!'
+      )
     }
 
     if (currentPoints < targetHint.cost) {
@@ -578,7 +598,7 @@ export const adjustUserPoints = onCall(async (request) => {
 })
 
 /**
- * B. ASSEGNA PUNTEGGI DA CLASSIFICA SFIDA (1°:4pt, 2°:3pt, 3°:2pt, 4°-6°:1pt, 7°+:0pt)
+ * B. ASSEGNA PUNTEGGI DA CLASSIFICA SFIDA (1°: 10pt, 2°: 8pt, 3°: 6pt, 4°: 4pt, 5°: 3pt, 6°: 2pt)
  */
 export const awardChallengeRanking = onCall(async (request) => {
   await assertIsAdmin(request.auth?.uid)
@@ -593,10 +613,12 @@ export const awardChallengeRanking = onCall(async (request) => {
   }
 
   const getPointsForRank = (index: number): number => {
-    if (index === 0) return 4
-    if (index === 1) return 3
-    if (index === 2) return 2
-    if (index >= 3 && index <= 5) return 1
+    if (index === 0) return 10
+    if (index === 1) return 8
+    if (index === 2) return 6
+    if (index === 3) return 4
+    if (index === 4) return 3
+    if (index === 5) return 2
     return 0
   }
 

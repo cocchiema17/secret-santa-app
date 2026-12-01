@@ -71,12 +71,12 @@ const activeChallenges = computed(() =>
 )
 
 const RANK_LABELS = [
-  { pos: '1° Posto', pts: '4 pt', badge: 'bg-warning text-dark' },
-  { pos: '2° Posto', pts: '3 pt', badge: 'bg-light text-dark' },
-  { pos: '3° Posto', pts: '2 pt', badge: 'bg-danger' },
-  { pos: '4° Posto', pts: '1 pt', badge: 'bg-secondary' },
-  { pos: '5° Posto', pts: '1 pt', badge: 'bg-secondary' },
-  { pos: '6° Posto', pts: '1 pt', badge: 'bg-secondary' }
+  { pos: '1° Posto', pts: '10 pt', badge: 'bg-warning text-dark' },
+  { pos: '2° Posto', pts: '8 pt', badge: 'bg-light text-dark' },
+  { pos: '3° Posto', pts: '6 pt', badge: 'bg-danger' },
+  { pos: '4° Posto', pts: '4 pt', badge: 'bg-secondary' },
+  { pos: '5° Posto', pts: '3 pt', badge: 'bg-secondary' },
+  { pos: '6° Posto', pts: '2 pt', badge: 'bg-secondary' }
 ]
 
 async function loadData() {

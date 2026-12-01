@@ -70,6 +70,21 @@ const completedChallenges = computed(() => {
     .sort((a, b) => b.day - a.day)
 })
 
+const HINT_LEVEL_ORDER: Record<string, number> = {
+  ambito: 1,
+  suggerimento: 2,
+  specifico: 3
+}
+
+function isPreviousHintLocked(hint: TargetHint): boolean {
+  if (!target.value) return false
+  const currentOrder = HINT_LEVEL_ORDER[hint.level] ?? 1
+  return target.value.hints.some((other) => {
+    const otherOrder = HINT_LEVEL_ORDER[other.level] ?? 1
+    return otherOrder < currentOrder && !other.unlocked
+  })
+}
+
 function getParticipantName(uid?: string): string {
   if (!uid) return 'Sconosciuto'
   const found = allParticipants.value.find((p) => p.uid === uid)
@@ -320,29 +335,25 @@ onUnmounted(() => {
                 "
               >
                 <div>
-                  <span
-                    class="badge rounded-pill mb-1"
-                    :class="{
-                      'bg-info text-dark': hint.level === 'ambito',
-                      'bg-light text-dark': hint.level === 'suggerimento',
-                      'bg-warning text-dark': hint.level === 'specifico'
-                    }"
-                  >
-                    {{
-                      hint.level === 'ambito'
-                        ? 'Ambito Generale'
-                        : hint.level === 'suggerimento'
-                          ? 'Suggerimento'
-                          : 'Indizio Specifico'
-                    }}
+                  <span v-if="hint.unlocked" class="badge bg-success px-3 py-2 rounded-pill">
+                    <i class="bi bi-unlock-fill me-1"></i> Sbloccato
                   </span>
-
-                  <p v-if="hint.unlocked" class="mb-0 fs-5 fw-semibold text-white">
-                    "{{ hint.text }}"
-                  </p>
-                  <p v-else class="mb-0 text-white-50 fst-italic">
-                    <i class="bi bi-lock-fill me-1"></i> Contenuto nascosto — Sblocca per rivelare
-                  </p>
+                  <button
+                    v-else-if="isPreviousHintLocked(hint)"
+                    class="btn btn-outline-secondary btn-sm rounded-pill px-3"
+                    disabled
+                  >
+                    <i class="bi bi-lock-fill me-1"></i> Sblocca prima il precedente
+                  </button>
+                  <button
+                    v-else
+                    class="btn btn-warning fw-bold rounded-pill px-3"
+                    :disabled="unlockingId === hint.id || (authStore.profile?.points ?? 0) < hint.cost"
+                    @click="handleUnlockHint(hint)"
+                  >
+                    <span v-if="unlockingId === hint.id" class="spinner-border spinner-border-sm me-1"></span>
+                    Sblocca ({{ hint.cost }} pt)
+                  </button>
                 </div>
 
                 <div>

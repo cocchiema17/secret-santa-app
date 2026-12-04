@@ -474,10 +474,10 @@ export const triggerChallengeNow = onCall(
 )
 
 /**
- * 9. SCHEDULER AUTOMATICO: OGNI GIORNO ALLE 07:00 IMPOSTA UN ORARIO RANDOMICO (09:00 - 19:00 ora italiana)
+ * 9. SCHEDULER AUTOMATICO: OGNI GIORNO ALLE 16:30 IMPOSTA UN ORARIO RANDOMICO (09:00 - 19:00 ora italiana)
  */
 export const planDailyRandomChallenge = onSchedule(
-  { schedule: '0 7 * * *', timeZone: 'Europe/Rome' },
+  { schedule: '30 16 * * *', timeZone: 'Europe/Rome' },
   async () => {
     // Ricava anno, mese e giorno correnti nel fuso orario di Roma
     const romeDateStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Rome' }) // formato "YYYY-MM-DD"

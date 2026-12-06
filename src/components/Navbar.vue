@@ -1,9 +1,24 @@
 <script setup lang="ts">
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/authStore'
+import { ref, onMounted, onUnmounted } from 'vue'
+import { doc, onSnapshot } from 'firebase/firestore'
+import { db } from '@/firebase'
 
 const router = useRouter()
 const authStore = useAuthStore()
+const isShopOpen = ref(false)
+let unsubConfig: (() => void) | null = null
+
+onMounted(() => {
+  unsubConfig = onSnapshot(doc(db, 'gameConfig', 'status'), (snap) => {
+    isShopOpen.value = snap.data()?.isShopOpen === true
+  })
+})
+
+onUnmounted(() => {
+  if (unsubConfig) unsubConfig()
+})
 
 async function handleLogout() {
   await authStore.logout()
@@ -41,7 +56,7 @@ async function handleLogout() {
               <i class="bi bi-stars me-1"></i> I miei Indizi
             </RouterLink>
           </li>
-          <li v-if="authStore.profile?.isAdmin || new Date() >= new Date('2026-12-06T00:00:00+01:00')" class="nav-item">
+          <li v-if="authStore.profile?.isAdmin || isShopOpen" class="nav-item">
             <RouterLink class="nav-link" active-class="active fw-semibold" to="/shop">
               <i class="bi bi-shop me-1"></i> Mercatino
             </RouterLink>

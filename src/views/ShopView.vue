@@ -1,20 +1,32 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { doc, onSnapshot, setDoc } from 'firebase/firestore'
 import { httpsCallable } from 'firebase/functions'
-import { functions } from '@/firebase'
+import { db, functions } from '@/firebase'
 import { useAuthStore } from '@/stores/authStore'
 import Navbar from '@/components/Navbar.vue'
 
 const authStore = useAuthStore()
 const buyingId = ref<string | null>(null)
+const togglingShop = ref(false)
 const feedback = ref<{ type: 'success' | 'danger'; text: string } | null>(null)
 
-// Data di apertura ufficiale: 6 Dicembre 2026
-const SHOP_OPEN_DATE = new Date('2026-12-06T00:00:00+01:00')
+const shopPubliclyOpen = ref(false)
+let unsubConfig: (() => void) | null = null
 
-const isShopOpen = computed(() => {
+onMounted(() => {
+  unsubConfig = onSnapshot(doc(db, 'gameConfig', 'status'), (snap) => {
+    shopPubliclyOpen.value = snap.data()?.isShopOpen === true
+  })
+})
+
+onUnmounted(() => {
+  if (unsubConfig) unsubConfig()
+})
+
+const canAccessShop = computed(() => {
   if (authStore.profile?.isAdmin) return true
-  return new Date() >= SHOP_OPEN_DATE
+  return shopPubliclyOpen.value
 })
 
 const hasDoublePoints = computed(() => {
@@ -31,6 +43,26 @@ const shopItems = [
     cost: 6
   }
 ]
+
+async function toggleShopVisibility() {
+  if (!authStore.profile?.isAdmin) return
+  togglingShop.value = true
+  feedback.value = null
+  try {
+    const newState = !shopPubliclyOpen.value
+    await setDoc(doc(db, 'gameConfig', 'status'), { isShopOpen: newState }, { merge: true })
+    feedback.value = {
+      type: 'success',
+      text: newState
+        ? 'Mercatino messo ONLINE per tutti i partecipanti!'
+        : 'Mercatino messo OFFLINE per gli utenti non admin.'
+    }
+  } catch (err: any) {
+    feedback.value = { type: 'danger', text: err.message || 'Errore durante l’aggiornamento dello stato.' }
+  } finally {
+    togglingShop.value = false
+  }
+}
 
 async function handleBuy(itemId: string) {
   buyingId.value = itemId
@@ -62,23 +94,40 @@ async function handleBuy(itemId: string) {
         </p>
       </div>
 
-      <!-- Stato Chiuso (prima del 06/12/2026 per utenti normali) -->
-      <div v-if="!isShopOpen" class="xmas-card-red p-5 text-center">
+      <!-- Controllo Admin per aprire/chiudere il Mercatino -->
+      <div
+        v-if="authStore.profile?.isAdmin"
+        class="alert rounded-4 d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4"
+        :class="shopPubliclyOpen ? 'alert-success' : 'alert-warning'"
+      >
+        <div>
+          <i class="bi me-2" :class="shopPubliclyOpen ? 'bi-broadcast' : 'bi-eye-slash-fill'"></i>
+          <strong>Stato Mercatino:</strong>
+          {{ shopPubliclyOpen ? 'ONLINE (visibile a tutti)' : 'OFFLINE (visibile solo a te in anteprima)' }}
+        </div>
+        <button
+          class="btn btn-sm fw-bold rounded-pill px-3"
+          :class="shopPubliclyOpen ? 'btn-outline-danger' : 'btn-success'"
+          :disabled="togglingShop"
+          @click="toggleShopVisibility"
+        >
+          <span v-if="togglingShop" class="spinner-border spinner-border-sm me-1"></span>
+          {{ shopPubliclyOpen ? 'Metti Offline' : 'Apri Mercatino a Tutti' }}
+        </button>
+      </div>
+
+      <!-- Stato Chiuso (per utenti normali quando isShopOpen è false) -->
+      <div v-if="!canAccessShop" class="xmas-card-red p-5 text-center">
         <div class="display-1 mb-3">🔒🎄</div>
         <h2 class="font-christmas fs-1 text-warning mb-2">Bancarelle in allestimento!</h2>
         <p class="text-white-50 fs-5 mb-0">
-          Il Mercatino di Natale aprirà ufficialmente le porte il <strong>6 Dicembre 2026</strong>.
-          Continua ad accumulare punti nelle prime sfide!
+          Il Mercatino di Natale è momentaneamente chiuso per l'allestimento delle bancarelle.
+          Tornerà presto disponibile!
         </p>
       </div>
 
       <!-- Negozio Aperto -->
       <div v-else>
-        <div v-if="authStore.profile?.isAdmin && new Date() < SHOP_OPEN_DATE" class="alert alert-info rounded-4">
-          <i class="bi bi-eye-fill me-2"></i>
-          <strong>Modalità Anteprima Admin:</strong> Gli altri partecipanti vedranno il mercatino a partire dal <strong>06/12/2026</strong>.
-        </div>
-
         <div v-if="feedback" :class="`alert alert-${feedback.type} alert-dismissible fade show rounded-4`">
           {{ feedback.text }}
           <button type="button" class="btn-close" @click="feedback = null"></button>
@@ -107,7 +156,7 @@ async function handleBuy(itemId: string) {
                 </div>
                 <button
                   v-else
-                  class="btn btn-success w-100 fw-bold rounded-pill"
+                  class="btn btn-danger w-100 fw-bold rounded-pill"
                   :disabled="buyingId === item.id || (authStore.profile?.points ?? 0) < item.cost"
                   @click="handleBuy(item.id)"
                 >

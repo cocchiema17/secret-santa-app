@@ -653,7 +653,6 @@ export const buyShopItem = onCall(async (request) => {
     throw new HttpsError('unauthenticated', 'Devi effettuare il login.')
   }
 
-  // Controllo apertura negozio (dal 06/12/2026 per non-admin)
   const { itemId } = request.data as { itemId: string }
 
   const CATALOG: Record<string, { name: string; cost: number }> = {
@@ -666,17 +665,21 @@ export const buyShopItem = onCall(async (request) => {
   }
 
   const userRef = db.collection('users').doc(uid)
+  const statusRef = db.collection('gameConfig').doc('status')
+
   await db.runTransaction(async (tx) => {
-    const snap = await tx.get(userRef)
+    const [snap, statusSnap] = await Promise.all([tx.get(userRef), tx.get(statusRef)])
+
     if (!snap.exists) {
       throw new HttpsError('not-found', 'Profilo non trovato.')
     }
 
     const data = snap.data()!
     const isAdmin = data.isAdmin === true
-    const shopOpenDate = new Date('2026-12-06T00:00:00+01:00')
-    if (!isAdmin && new Date() < shopOpenDate) {
-      throw new HttpsError('failed-precondition', 'Il Mercatino di Natale apre il 6 Dicembre 2026!')
+    const isShopOpen = statusSnap.data()?.isShopOpen === true
+
+    if (!isAdmin && !isShopOpen) {
+      throw new HttpsError('failed-precondition', 'Il Mercatino di Natale è attualmente chiuso!')
     }
 
     const currentPoints = data.points || 0

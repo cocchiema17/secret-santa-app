@@ -661,7 +661,8 @@ export const awardChallengeRanking = onCall(async (request) => {
         'activeBonuses.slipstream': false,
         'activeBonuses.hasSentFreeze': false,
         'activeBonuses.frozenCount': 0,
-        'activeBonuses.frozenBy': []
+        'activeBonuses.frozenBy': [],
+        'activeBonuses.freezeTargetUid': ''
       }
 
       if (earnedPoints > 0) {
@@ -834,10 +835,11 @@ export const buyShopItem = onCall(async (request) => {
       const targetBonuses = targetData.activeBonuses || {}
       const attackerName = `${userData.firstName || ''} ${userData.lastName || ''}`.trim()
 
-      // Scala i punti e segna che l'utente ha usato il congelamento per questa sfida
+      // Scala i punti e salva anche l'UID del bersaglio sull'attaccante
       tx.update(userRef, {
         points: currentPoints - finalCost,
-        'activeBonuses.hasSentFreeze': true
+        'activeBonuses.hasSentFreeze': true,
+        'activeBonuses.freezeTargetUid': targetUid
       })
 
       // Se il bersaglio ha Anti-Furto, lo scudo para silenziosamente e si consuma
@@ -1075,32 +1077,67 @@ export const adminManageUserBonuses = onCall(async (request) => {
 
   const currentBonuses = snap.data()?.activeBonuses || {}
 
+  const attackerFullName = `${snap.data()?.firstName || ''} ${snap.data()?.lastName || ''}`.trim()
+
   if (action === 'clear_all') {
+    // Se questo utente aveva congelato qualcuno, rimuovi la sua carica dal destinatario
+    const freezeTargetUid: string | undefined = currentBonuses.freezeTargetUid
+    if (currentBonuses.hasSentFreeze && freezeTargetUid) {
+      const targetDocRef = db.collection('users').doc(freezeTargetUid)
+      const targetDocSnap = await targetDocRef.get()
+      if (targetDocSnap.exists) {
+        const tBonuses = targetDocSnap.data()?.activeBonuses || {}
+        const prevBy: string[] = Array.isArray(tBonuses.frozenBy) ? tBonuses.frozenBy : []
+        const idxToRemove = prevBy.indexOf(attackerFullName)
+        const updatedBy = idxToRemove >= 0 ? prevBy.filter((_, i) => i !== idxToRemove) : prevBy
+        const updatedCount = Math.max(0, (tBonuses.frozenCount || 0) - 1)
+
+        await targetDocRef.update({
+          'activeBonuses.frozenCount': updatedCount,
+          'activeBonuses.frozenBy': updatedCount === 0 ? [] : updatedBy
+        })
+      }
+    }
+
     await userRef.update({
       activeBonuses: {
         doublePoints: false,
         antiTheft: false,
         slipstream: false,
         hasSentFreeze: false,
+        freezeTargetUid: '',
         frozenCount: 0,
         frozenBy: [],
         lastMysteryBoxDate: currentBonuses.lastMysteryBoxDate || ''
       }
     })
-    return { success: true, message: 'Tutti i bonus/malus dell’utente sono stati azzerati.' }
+    return { success: true, message: 'Tutti i bonus/malus dell’utente (e l’eventuale congelamento collegato) sono stati azzerati.' }
   }
 
   if (bonusKey === 'frozen') {
     const currentCount: number = currentBonuses.frozenCount || 0
     if (currentCount > 0) {
-      // Rimuove il congelamento
-      await userRef.update({
+      // Rimuove il congelamento dal bersaglio e sblocca eventuali attaccanti che lo avevano colpito
+      const attackersSnap = await db
+        .collection('users')
+        .where('activeBonuses.freezeTargetUid', '==', targetUid)
+        .get()
+
+      const batch = db.batch()
+      batch.update(userRef, {
         'activeBonuses.frozenCount': 0,
         'activeBonuses.frozenBy': []
       })
-      return { success: true, message: 'Congelamento rimosso dall’utente.' }
+      attackersSnap.forEach((attDoc) => {
+        batch.update(attDoc.ref, {
+          'activeBonuses.hasSentFreeze': false,
+          'activeBonuses.freezeTargetUid': ''
+        })
+      })
+      await batch.commit()
+
+      return { success: true, message: 'Congelamento rimosso dal bersaglio e dai relativi attaccanti.' }
     } else {
-      // Aggiunge 1 carica di congelamento manuale dall'Admin
       await userRef.update({
         'activeBonuses.frozenCount': 1,
         'activeBonuses.frozenBy': [frozenByName || 'Admin']

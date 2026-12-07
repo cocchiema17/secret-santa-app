@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue'
+import { ref, onMounted, onUnmounted,computed } from 'vue'
 import {
   collection,
   getDocs,
+  onSnapshot,
   addDoc,
   updateDoc,
   deleteDoc,
@@ -95,14 +96,11 @@ const RANK_LABELS = [
   { pos: '6° Posto', pts: '2 pt', badge: 'bg-secondary' }
 ]
 
-async function loadData() {
-  loading.value = true
-  try {
-    const q = query(collection(db, 'challenges'), orderBy('day', 'asc'))
-    const cSnap = await getDocs(q)
-    challenges.value = cSnap.docs.map((d) => ({ id: d.id, ...d.data() } as Challenge))
+let unsubUsers: (() => void) | null = null
 
-    const uSnap = await getDocs(collection(db, 'users'))
+onMounted(() => {
+  loadData()
+  unsubUsers = onSnapshot(collection(db, 'users'), (uSnap) => {
     participants.value = uSnap.docs
       .map((d) => ({
         uid: d.id,
@@ -113,6 +111,19 @@ async function loadData() {
         activeBonuses: d.data().activeBonuses || {}
       }))
       .sort((a, b) => a.firstName.localeCompare(b.firstName))
+  })
+})
+
+onUnmounted(() => {
+  if (unsubUsers) unsubUsers()
+})
+
+async function loadData() {
+  loading.value = true
+  try {
+    const q = query(collection(db, 'challenges'), orderBy('day', 'asc'))
+    const cSnap = await getDocs(q)
+    challenges.value = cSnap.docs.map((d) => ({ id: d.id, ...d.data() } as Challenge))
 
     const currentActive = challenges.value.find((c) => c.status === 'active')
     if (currentActive) {

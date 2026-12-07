@@ -29,9 +29,10 @@ service cloud.firestore {
         && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['points', 'isAdmin']);
     }
 
-    // Abbinamenti segreti: BLINDATI (solo Cloud Functions con Admin SDK)
+    // Abbinamenti segreti: ogni utente può leggere SOLO il proprio documento, scrittura riservata all'Admin SDK
     match /secrets/{userId} {
-      allow read, write: if false;
+      allow read: if request.auth != null && request.auth.uid == userId;
+      allow write: if false;
     }
 
     // Sfide giornaliere: lettura per tutti i loggati, scrittura solo admin

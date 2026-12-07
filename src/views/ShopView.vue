@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { collection, doc, onSnapshot, setDoc } from 'firebase/firestore'
 import { httpsCallable } from 'firebase/functions'
 import { db, functions } from '@/firebase'
@@ -75,12 +75,6 @@ onMounted(() => {
       points: (d.data().points as number) || 0
     }))
   })
-
-  if (authStore.user) {
-    unsubSecret = onSnapshot(doc(db, 'secrets', authStore.user.uid), (snap) => {
-      excludedSenderUids.value = (snap.data()?.excludedSenders as string[]) || []
-    })
-  }
 })
 
 onUnmounted(() => {
@@ -88,6 +82,24 @@ onUnmounted(() => {
   if (unsubUsers) unsubUsers()
   if (unsubSecret) unsubSecret()
 })
+
+watch(
+  () => authStore.user?.uid,
+  (uid) => {
+    if (unsubSecret) {
+      unsubSecret()
+      unsubSecret = null
+    }
+    if (!uid) {
+      excludedSenderUids.value = []
+      return
+    }
+    unsubSecret = onSnapshot(doc(db, 'secrets', uid), (snap) => {
+      excludedSenderUids.value = (snap.data()?.excludedSenders as string[]) || []
+    })
+  },
+  { immediate: true }
+)
 
 const canAccessShop = computed(() => {
   if (authStore.profile?.isAdmin) return true

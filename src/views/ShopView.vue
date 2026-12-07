@@ -46,6 +46,18 @@ let unsubConfig: (() => void) | null = null
 let unsubUsers: (() => void) | null = null
 let unsubSecret: (() => void) | null = null
 
+// Stato Modale Esito Acquisto
+const purchaseModal = ref<{
+  open: boolean
+  icon: string
+  title: string
+  message: string
+} | null>(null)
+
+function closePurchaseModal() {
+  purchaseModal.value = null
+}
+
 onMounted(() => {
   unsubConfig = onSnapshot(doc(db, 'gameConfig', 'status'), (snap) => {
     const data = snap.data() || {}
@@ -301,7 +313,14 @@ async function handleBuy(item: ShopCatalogItem) {
     const buyFn = httpsCallable(functions, 'buyShopItem')
     const res = await buyFn({ itemId: item.id, targetUid })
     const data = res.data as { message: string }
-    feedback.value = { type: 'success', text: data.message }
+    
+    // Mostra la modale con l'esito dell'acquisto
+    purchaseModal.value = {
+      open: true,
+      icon: item.icon,
+      title: `${item.name} — Esito`,
+      message: data.message
+    }
 
     if (item.requiresTarget === 'freeze') selectedFreezeTarget.value = ''
     if (item.requiresTarget === 'grinch_theft') selectedGrinchTarget.value = ''
@@ -432,7 +451,14 @@ async function handleBuy(item: ShopCatalogItem) {
                 </div>
 
                 <h4 class="fw-bold text-white mb-2">{{ item.name }}</h4>
-                <p class="text-white-50 small mb-3">{{ item.description }}</p>
+                <p class="text-white-50 small mb-3">
+                  {{ item.description }}
+                  <template v-if="item.id === 'exclusion' && excludedNames.length > 0">
+                    <span class="d-block mt-2 text-info fw-semibold">
+                      Utenti già esclusi: {{ excludedNames.join(', ') }}.
+                    </span>
+                  </template>
+                </p>
 
                 <!-- Selettore Bersaglio: Congelamento (Top 5) -->
                 <div v-if="item.requiresTarget === 'freeze' && !isItemActiveForUser('freeze')" class="mb-3">
@@ -464,20 +490,6 @@ async function handleBuy(item: ShopCatalogItem) {
                       {{ t.firstName }} {{ t.lastName }}
                     </option>
                   </select>
-                </div>
-
-                <!-- Elenco persone già escluse sotto la card Esclusione -->
-                <div v-if="item.id === 'exclusion' && excludedNames.length > 0" class="mb-3">
-                  <div class="small text-white-50 mb-1">Già esclusi (NON sono il tuo mittente):</div>
-                  <div class="d-flex flex-wrap gap-1">
-                    <span
-                      v-for="name in excludedNames"
-                      :key="name"
-                      class="badge bg-secondary bg-opacity-50 text-light rounded-pill"
-                    >
-                      ❌ {{ name }}
-                    </span>
-                  </div>
                 </div>
               </div>
 
@@ -528,6 +540,25 @@ async function handleBuy(item: ShopCatalogItem) {
         </div>
       </div>
     </div>
+    <!-- MODALE ESITO ACQUISTO BONUS -->
+    <div
+      v-if="purchaseModal?.open"
+      class="custom-modal-backdrop d-flex align-items-center justify-content-center p-3"
+      @click.self="closePurchaseModal"
+    >
+      <div class="xmas-card border border-warning p-4 p-md-5 text-center shadow-lg" style="max-width: 460px; width: 100%;">
+        <div class="display-2 mb-3">{{ purchaseModal.icon }}</div>
+        <h4 class="font-christmas fs-2 text-warning mb-2">{{ purchaseModal.title }}</h4>
+        <p class="fs-5 text-white mb-4">{{ purchaseModal.message }}</p>
+        <button
+          type="button"
+          class="btn btn-success btn-lg fw-bold rounded-pill px-5 shadow"
+          @click="closePurchaseModal"
+        >
+          OK
+        </button>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -550,5 +581,13 @@ async function handleBuy(item: ShopCatalogItem) {
 .btn-pulse-active {
   animation: pulseGreenBonus 1.6s infinite ease-in-out;
   opacity: 1 !important;
+}
+
+.custom-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background-color: rgba(0, 0, 0, 0.78);
+  backdrop-filter: blur(4px);
+  z-index: 1055;
 }
 </style>

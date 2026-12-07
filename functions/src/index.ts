@@ -1059,7 +1059,7 @@ export const adminManageUserBonuses = onCall(async (request) => {
   const { targetUid, action, bonusKey, frozenByName } = request.data as {
     targetUid: string
     action: 'set' | 'clear_all'
-    bonusKey?: 'doublePoints' | 'antiTheft' | 'slipstream' | 'hasSentFreeze' | 'frozen'
+    bonusKey?: 'doublePoints' | 'antiTheft' | 'slipstream' | 'hasSentFreeze' | 'frozen' | 'mysteryBox'
     frozenByName?: string
   }
 
@@ -1106,6 +1106,21 @@ export const adminManageUserBonuses = onCall(async (request) => {
         'activeBonuses.frozenBy': [frozenByName || 'Admin']
       })
       return { success: true, message: 'Congelamento applicato all’utente.' }
+    }
+  }
+
+  if (bonusKey === 'mysteryBox') {
+    const todayRome = getRomeDateString()
+    const isUsedToday = currentBonuses.lastMysteryBoxDate === todayRome
+    const nextDateValue = isUsedToday ? '' : todayRome
+    await userRef.update({
+      'activeBonuses.lastMysteryBoxDate': nextDateValue
+    })
+    return {
+      success: true,
+      message: isUsedToday
+        ? 'Pacco Misterioso resettato: l’utente può acquistarlo di nuovo oggi!'
+        : 'Pacco Misterioso segnato come già utilizzato per oggi.'
     }
   }
 

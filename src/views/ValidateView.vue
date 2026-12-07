@@ -34,6 +34,7 @@ interface UserActiveBonuses {
   hasSentFreeze?: boolean
   frozenCount?: number
   frozenBy?: string[]
+  lastMysteryBoxDate?: string
 }
 
 interface Participant {
@@ -141,10 +142,18 @@ async function handleAdjustPoints(targetUid: string, delta: number) {
 // Gestione manuale bonus partecipanti
 const managingBonusUid = ref<string | null>(null)
 
+function getTodayRomeStr(): string {
+  return new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Rome' })
+}
+
+function isMysteryBoxUsedToday(p: Participant): boolean {
+  return p.activeBonuses?.lastMysteryBoxDate === getTodayRomeStr()
+}
+
 async function handleManageBonus(
   targetUid: string,
   action: 'set' | 'clear_all',
-  bonusKey?: 'doublePoints' | 'antiTheft' | 'slipstream' | 'hasSentFreeze' | 'frozen'
+  bonusKey?: 'doublePoints' | 'antiTheft' | 'slipstream' | 'hasSentFreeze' | 'frozen' | 'mysteryBox'
 ) {
   managingBonusUid.value = targetUid
   feedback.value = null
@@ -509,12 +518,23 @@ onMounted(loadData)
                     </button>
 
                     <button
+                      type="button"
+                      class="btn btn-sm rounded-pill py-0 px-2"
+                      :class="isMysteryBoxUsedToday(p) ? 'btn-info text-dark fw-bold' : 'btn-outline-secondary'"
+                      :disabled="managingBonusUid === p.uid"
+                      @click="handleManageBonus(p.uid, 'set', 'mysteryBox')"
+                    >
+                      🎲 Pacco Misterioso
+                    </button>
+
+                    <button
                       v-if="
                         p.activeBonuses?.doublePoints ||
                         p.activeBonuses?.antiTheft ||
                         p.activeBonuses?.slipstream ||
                         p.activeBonuses?.hasSentFreeze ||
-                        (p.activeBonuses?.frozenCount || 0) > 0
+                        (p.activeBonuses?.frozenCount || 0) > 0 ||
+                        isMysteryBoxUsedToday(p)
                       "
                       type="button"
                       class="btn btn-sm btn-outline-danger rounded-pill py-0 px-2"

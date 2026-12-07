@@ -13,6 +13,7 @@ import {
 } from 'firebase/firestore'
 import { httpsCallable } from 'firebase/functions'
 import { db, functions } from '@/firebase'
+import {useAuthStore} from '@/stores/authStore'
 import Navbar from '@/components/Navbar.vue'
 
 interface Challenge {
@@ -26,13 +27,27 @@ interface Challenge {
   winnerUid?: string
 }
 
+interface UserActiveBonuses {
+  doublePoints?: boolean
+  antiTheft?: boolean
+  slipstream?: boolean
+  hasSentFreeze?: boolean
+  frozenCount?: number
+  frozenBy?: string[]
+}
+
 interface Participant {
   uid: string
   firstName: string
   lastName: string
   email: string
   points: number
+  isAdmin?: boolean
+  preferences?: any[]
+  activeBonuses?: UserActiveBonuses
 }
+
+const authStore = useAuthStore()
 
 const challenges = ref<Challenge[]>([])
 const participants = ref<Participant[]>([])
@@ -93,7 +108,8 @@ async function loadData() {
         firstName: d.data().firstName,
         lastName: d.data().lastName,
         email: d.data().email,
-        points: d.data().points || 0
+        points: d.data().points || 0,
+        activeBonuses: d.data().activeBonuses || {}
       }))
       .sort((a, b) => a.firstName.localeCompare(b.firstName))
 
@@ -119,6 +135,35 @@ async function handleAdjustPoints(targetUid: string, delta: number) {
     feedback.value = { type: 'danger', text: err.message }
   } finally {
     adjustingUid.value = null
+  }
+}
+
+// Gestione manuale bonus partecipanti
+const managingBonusUid = ref<string | null>(null)
+
+async function handleManageBonus(
+  targetUid: string,
+  action: 'set' | 'clear_all',
+  bonusKey?: 'doublePoints' | 'antiTheft' | 'slipstream' | 'hasSentFreeze' | 'frozen'
+) {
+  managingBonusUid.value = targetUid
+  feedback.value = null
+  try {
+    const manageFn = httpsCallable(functions, 'adminManageUserBonuses')
+    const adminName = authStore.profile?.firstName || 'Admin'
+    const res = await manageFn({
+      targetUid,
+      action,
+      bonusKey,
+      frozenByName: adminName
+    })
+    const data = res.data as { message: string }
+    feedback.value = { type: 'success', text: data.message }
+    await loadData()
+  } catch (err: any) {
+    feedback.value = { type: 'danger', text: err.message || 'Errore nella gestione bonus.' }
+  } finally {
+    managingBonusUid.value = null
   }
 }
 
@@ -228,7 +273,7 @@ async function handleAwardRanking() {
     const awardFn = httpsCallable(functions, 'awardChallengeRanking')
     await awardFn({
       challengeId: selectedChallengeId.value,
-      rankedUids: filledRanking
+      ranking: filledRanking
     })
 
     feedback.value = {
@@ -359,26 +404,132 @@ onMounted(loadData)
         </form>
       </div>
 
-      <!-- 2. GESTIONE PUNTEGGI PARTECIPANTI -->
+      <!-- 2. GESTIONE PUNTEGGI E BONUS PARTECIPANTI -->
       <div class="xmas-card p-4 mb-4">
-        <h5 class="fw-bold text-info mb-3">
-          <i class="bi bi-coin me-2"></i>Gestione Manuale Punti Partecipanti
+        <h5 class="fw-bold text-info mb-1">
+          <i class="bi bi-coin me-2"></i>Gestione Manuale Punti e Bonus Partecipanti
         </h5>
+        <p class="small text-white-50 mb-3">
+          Legenda icone: ⚡ Doppi Punti · 🛡️ Anti-Furto · 🚀 Scia · 🥶 Ha lanciato congelamento · 🧊 Bersaglio congelato
+        </p>
+
         <div class="table-responsive">
           <table class="table table-dark table-hover align-middle mb-0">
             <thead>
               <tr class="text-white-50 small">
-                <th>Partecipante</th>
-                <th>Saldo Attuale</th>
-                <th class="text-end">Aggiungi / Togli Punti</th>
+                <th>Partecipante & Bonus Attivi</th>
+                <th>Saldo</th>
+                <th class="text-end">Punti & Gestione Bonus</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="p in participants" :key="p.uid">
-                <td class="fw-semibold">{{ p.firstName }} {{ p.lastName }}</td>
+                <td>
+                  <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+                    <span class="fw-semibold">{{ p.firstName }} {{ p.lastName }}</span>
+
+                    <!-- Icone Bonus Accese -->
+                    <span
+                      v-if="p.activeBonuses?.doublePoints"
+                      class="badge bg-warning text-dark rounded-pill"
+                      title="Doppi Punti attivi"
+                    >
+                      ⚡ x2
+                    </span>
+                    <span
+                      v-if="p.activeBonuses?.antiTheft"
+                      class="badge bg-primary rounded-pill"
+                      title="Scudo Anti-Furto attivo"
+                    >
+                      🛡️ Scudo
+                    </span>
+                    <span
+                      v-if="p.activeBonuses?.slipstream"
+                      class="badge bg-success rounded-pill"
+                      title="Scia Natalizia attiva"
+                    >
+                      🚀 Scia
+                    </span>
+                    <span
+                      v-if="p.activeBonuses?.hasSentFreeze"
+                      class="badge bg-info text-dark rounded-pill"
+                      title="Ha lanciato un Congelamento per la prossima sfida"
+                    >
+                      🥶 Attaccante
+                    </span>
+                    <span
+                      v-if="(p.activeBonuses?.frozenCount || 0) > 0"
+                      class="badge bg-danger rounded-pill"
+                      :title="`Congelato da: ${(p.activeBonuses?.frozenBy || []).join(', ')}`"
+                    >
+                      🧊 -{{ p.activeBonuses?.frozenCount }} pt (da: {{ (p.activeBonuses?.frozenBy || []).join(', ') }})
+                    </span>
+                  </div>
+
+                  <!-- Pulsanti rapidi Admin per attivare/rimuovere i singoli bonus -->
+                  <div class="d-flex flex-wrap align-items-center gap-1">
+                    <button
+                      type="button"
+                      class="btn btn-sm rounded-pill py-0 px-2"
+                      :class="p.activeBonuses?.doublePoints ? 'btn-warning text-dark fw-bold' : 'btn-outline-secondary'"
+                      :disabled="managingBonusUid === p.uid"
+                      @click="handleManageBonus(p.uid, 'set', 'doublePoints')"
+                    >
+                      ⚡ Doppi
+                    </button>
+
+                    <button
+                      type="button"
+                      class="btn btn-sm rounded-pill py-0 px-2"
+                      :class="p.activeBonuses?.antiTheft ? 'btn-primary fw-bold' : 'btn-outline-secondary'"
+                      :disabled="managingBonusUid === p.uid"
+                      @click="handleManageBonus(p.uid, 'set', 'antiTheft')"
+                    >
+                      🛡️ Scudo
+                    </button>
+
+                    <button
+                      type="button"
+                      class="btn btn-sm rounded-pill py-0 px-2"
+                      :class="p.activeBonuses?.slipstream ? 'btn-success fw-bold' : 'btn-outline-secondary'"
+                      :disabled="managingBonusUid === p.uid"
+                      @click="handleManageBonus(p.uid, 'set', 'slipstream')"
+                    >
+                      🚀 Scia
+                    </button>
+
+                    <button
+                      type="button"
+                      class="btn btn-sm rounded-pill py-0 px-2"
+                      :class="(p.activeBonuses?.frozenCount || 0) > 0 ? 'btn-danger fw-bold' : 'btn-outline-secondary'"
+                      :disabled="managingBonusUid === p.uid"
+                      @click="handleManageBonus(p.uid, 'set', 'frozen')"
+                    >
+                      🧊 Congelato
+                    </button>
+
+                    <button
+                      v-if="
+                        p.activeBonuses?.doublePoints ||
+                        p.activeBonuses?.antiTheft ||
+                        p.activeBonuses?.slipstream ||
+                        p.activeBonuses?.hasSentFreeze ||
+                        (p.activeBonuses?.frozenCount || 0) > 0
+                      "
+                      type="button"
+                      class="btn btn-sm btn-outline-danger rounded-pill py-0 px-2"
+                      :disabled="managingBonusUid === p.uid"
+                      @click="handleManageBonus(p.uid, 'clear_all')"
+                    >
+                      Azzera bonus
+                    </button>
+                  </div>
+                </td>
+
                 <td>
                   <span class="badge bg-warning text-dark fs-6">{{ p.points }} pt</span>
                 </td>
+
                 <td class="text-end">
                   <div class="d-inline-flex align-items-center gap-1">
                     <button

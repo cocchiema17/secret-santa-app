@@ -32,6 +32,18 @@ async function assertIsAdmin(uid: string | undefined) {
   }
 }
 
+// Helper per calcolare il prezzo scontato
+function getDiscountedPrice(baseCost: number, discountPercent: number): number {
+  const safeDiscount = Math.min(90, Math.max(0, Number(discountPercent) || 0))
+  if (safeDiscount === 0) return baseCost
+  return Math.max(1, Math.round(baseCost * (1 - safeDiscount / 100)))
+}
+
+// Helper per ottenere la data odierna in formato YYYY-MM-DD (ora italiana)
+function getRomeDateString(): string {
+  return new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Rome' })
+}
+
 /**
  * 1. ESTRAZIONE CICLO UNICO (A -> B -> C -> D -> E -> A) + INVIO EMAIL DI NOTIFICA A TUTTI I PARTECIPANTI
  */
@@ -578,74 +590,103 @@ export const adjustUserPoints = onCall(async (request) => {
 })
 
 /**
- * B. ASSEGNA PUNTEGGI DA CLASSIFICA SFIDA (1°: 10pt, 2°: 8pt, 3°: 6pt, 4°: 4pt, 5°: 3pt, 6°: 2pt)
+ * 5. ASSEGNA CLASSIFICA SFIDA (1°:10, 2°:8, 3°:6, 4°:4, 5°:3, 6°:2) + APPLICAZIONE/CONSUMO BONUS
  */
 export const awardChallengeRanking = onCall(async (request) => {
   await assertIsAdmin(request.auth?.uid)
 
-  const { challengeId, rankedUids } = request.data as {
+  const { challengeId, ranking } = request.data as {
     challengeId: string
-    rankedUids: string[]
+    ranking: string[]
   }
 
-  if (!challengeId || !Array.isArray(rankedUids) || rankedUids.length === 0) {
-    throw new HttpsError('invalid-argument', 'Classifica non valida.')
+  if (!challengeId || !Array.isArray(ranking) || ranking.length === 0) {
+    throw new HttpsError('invalid-argument', 'Dati classifica mancanti o non validi.')
   }
 
-  const getPointsForRank = (index: number): number => {
-    if (index === 0) return 10
-    if (index === 1) return 8
-    if (index === 2) return 6
-    if (index === 3) return 4
-    if (index === 4) return 3
-    if (index === 5) return 2
-    return 0
+  const validRanking = ranking.filter((uid) => typeof uid === 'string' && uid.trim() !== '')
+  if (validRanking.length === 0) {
+    throw new HttpsError('invalid-argument', 'Seleziona almeno il 1° classificato.')
   }
+
+  if (new Set(validRanking).size !== validRanking.length) {
+    throw new HttpsError('invalid-argument', 'Non puoi inserire lo stesso partecipante più volte.')
+  }
+
+  const RANK_POINTS = [10, 8, 6, 4, 3, 2]
+  const challengeRef = db.collection('challenges').doc(challengeId)
+
+  // Leggiamo TUTTI gli utenti per poter resettare a fine sfida i bonus a tempo (doublePoints, slipstream, frozen, hasSentFreeze)
+  // anche per chi è arrivato fuori dalla Top 6!
+  const allUsersSnap = await db.collection('users').get()
 
   await db.runTransaction(async (tx) => {
-    const challengeRef = db.collection('challenges').doc(challengeId)
-    const challengeSnap = await tx.get(challengeRef)
-    if (!challengeSnap.exists) {
+    const chSnap = await tx.get(challengeRef)
+    if (!chSnap.exists) {
       throw new HttpsError('not-found', 'Sfida non trovata.')
     }
+    if (chSnap.data()?.status === 'completed') {
+      throw new HttpsError('failed-precondition', 'Questa sfida è già stata completata.')
+    }
 
-    // Leggi tutti i profili coinvolti nella classifica
-    const userRefs = rankedUids.map((uid) => db.collection('users').doc(uid))
-    const userSnaps = await Promise.all(userRefs.map((ref) => tx.get(ref)))
+    for (const userDoc of allUsersSnap.docs) {
+      const uid = userDoc.id
+      const uData = userDoc.data()
+      const currentPoints: number = uData.points || 0
+      const bonuses = uData.activeBonuses || {}
 
-    userSnaps.forEach((uSnap, idx) => {
-      if (!uSnap.exists) return
-      const basePts = getPointsForRank(idx)
-      const hasDouble = uSnap.data()?.activeBonuses?.doublePoints === true
-      const finalPts = hasDouble && basePts > 0 ? basePts * 2 : basePts
+      const rankIdx = validRanking.indexOf(uid) // 0 = 1°, 1 = 2°, ..., -1 = fuori top 6
+      let earnedPoints = rankIdx >= 0 && rankIdx < RANK_POINTS.length ? RANK_POINTS[rankIdx] : 0
 
-      const updates: Record<string, any> = {}
-      if (finalPts > 0) {
-        updates.points = admin.firestore.FieldValue.increment(finalPts)
-      }
-      // Consuma il bonus Punti Doppi se era attivo
-      if (hasDouble) {
-        updates['activeBonuses.doublePoints'] = false
+      // 1. Doppi Punti (raddoppia i punti base della sfida)
+      if (bonuses.doublePoints && earnedPoints > 0) {
+        earnedPoints = earnedPoints * 2
       }
 
-      if (Object.keys(updates).length > 0) {
-        tx.update(uSnap.ref, updates)
+      // 2. Scia Natalizia (+4 pt extra se si piazza nei primi 5: rankIdx 0..4)
+      if (bonuses.slipstream && rankIdx >= 0 && rankIdx < 5) {
+        earnedPoints += 4
       }
-    })
 
-    // Chiude la sfida salvando il 1° classificato come winnerUid per l'Albo d'Oro
+      // 3. Congelamento (-1 pt per ogni carica subita, applicato dopo il raddoppio, minimo 0 pt nella sfida)
+      const frozenCount: number = bonuses.frozenCount || 0
+      if (frozenCount > 0 && earnedPoints > 0) {
+        earnedPoints = Math.max(0, earnedPoints - frozenCount)
+      }
+
+      // Aggiorna punti e consuma/resetta tutti i bonus legati alla singola sfida
+      // (antiTheft e lastMysteryBoxDate restano intatti!)
+      const updates: Record<string, any> = {
+        'activeBonuses.doublePoints': false,
+        'activeBonuses.slipstream': false,
+        'activeBonuses.hasSentFreeze': false,
+        'activeBonuses.frozenCount': 0,
+        'activeBonuses.frozenBy': []
+      }
+
+      if (earnedPoints > 0) {
+        updates.points = currentPoints + earnedPoints
+      }
+
+      tx.update(userDoc.ref, updates)
+    }
+
     tx.update(challengeRef, {
       status: 'completed',
-      winnerUid: rankedUids[0],
-      ranking: rankedUids
+      ranking: validRanking,
+      winnerUid: validRanking[0],
+      completedAt: admin.firestore.FieldValue.serverTimestamp()
     })
   })
 
-  return { success: true }
+  return {
+    success: true,
+    message: 'Classifica salvata! Punti assegnati e bonus di sfida applicati/consumati.'
+  }
 })
 
 /**
- * C. ACQUISTO OGGETTO BONUS AL MERCATINO DI NATALE
+ * C. ACQUISTO OGGETTO BONUS AL MERCATINO DI NATALE (Tutti i 7 elementi + Sconti Admin)
  */
 export const buyShopItem = onCall(async (request) => {
   const uid = request.auth?.uid
@@ -653,10 +694,16 @@ export const buyShopItem = onCall(async (request) => {
     throw new HttpsError('unauthenticated', 'Devi effettuare il login.')
   }
 
-  const { itemId } = request.data as { itemId: string }
+  const { itemId, targetUid } = request.data as { itemId: string; targetUid?: string }
 
-  const CATALOG: Record<string, { name: string; cost: number }> = {
-    double_points: { name: 'Punti Doppi (Prossima Sfida)', cost: 6 }
+  const CATALOG: Record<string, { name: string; baseCost: number }> = {
+    double_points: { name: 'Doppi Punti', baseCost: 10 },
+    anti_theft: { name: 'Anti-Furto', baseCost: 6 },
+    slipstream: { name: 'Scia Natalizia', baseCost: 4 },
+    freeze: { name: 'Congelamento', baseCost: 7 },
+    grinch_theft: { name: 'Furto del Grinch', baseCost: 7 },
+    exclusion: { name: 'Esclusione', baseCost: 10 },
+    mystery_box: { name: 'Pacco Misterioso', baseCost: 4 }
   }
 
   const item = CATALOG[itemId]
@@ -664,40 +711,293 @@ export const buyShopItem = onCall(async (request) => {
     throw new HttpsError('not-found', 'Oggetto non disponibile nel mercatino.')
   }
 
+  // Per gli oggetti che richiedono tutti gli utenti (classifica / esclusione), leggiamo la lista fuori dalla transazione
+  const allUsersSnap = await db.collection('users').get()
+  const allUsers = allUsersSnap.docs.map((d) => ({
+    uid: d.id,
+    firstName: (d.data().firstName as string) || '',
+    lastName: (d.data().lastName as string) || '',
+    points: (d.data().points as number) || 0,
+    isAdmin: d.data().isAdmin === true
+  }))
+
+  // Classifica ordinata per punti decrescenti (per Top 5 e dal 7° posto in giù)
+  const sortedLeaderboard = [...allUsers].sort((a, b) => b.points - a.points)
+
   const userRef = db.collection('users').doc(uid)
   const statusRef = db.collection('gameConfig').doc('status')
+  const secretRef = db.collection('secrets').doc(uid)
 
-  await db.runTransaction(async (tx) => {
-    const [snap, statusSnap] = await Promise.all([tx.get(userRef), tx.get(statusRef)])
+  const resultMessage = await db.runTransaction(async (tx) => {
+    const [userSnap, statusSnap, secretSnap] = await Promise.all([
+      tx.get(userRef),
+      tx.get(statusRef),
+      tx.get(secretRef)
+    ])
 
-    if (!snap.exists) {
+    if (!userSnap.exists) {
       throw new HttpsError('not-found', 'Profilo non trovato.')
     }
 
-    const data = snap.data()!
-    const isAdmin = data.isAdmin === true
-    const isShopOpen = statusSnap.data()?.isShopOpen === true
+    const userData = userSnap.data()!
+    const isAdmin = userData.isAdmin === true
+    const statusData = statusSnap.data() || {}
+    const isShopOpen = statusData.isShopOpen === true
 
     if (!isAdmin && !isShopOpen) {
       throw new HttpsError('failed-precondition', 'Il Mercatino di Natale è attualmente chiuso!')
     }
 
-    const currentPoints = data.points || 0
-    if (currentPoints < item.cost) {
-      throw new HttpsError('failed-precondition', 'Punti insufficienti per questo acquisto.')
+    const discountPercent: number = statusData.shopDiscountPercent || 0
+    const finalCost = getDiscountedPrice(item.baseCost, discountPercent)
+    const currentPoints: number = userData.points || 0
+
+    if (currentPoints < finalCost) {
+      throw new HttpsError(
+        'failed-precondition',
+        `Punti insufficienti! Servono ${finalCost} pt, ne hai ${currentPoints}.`
+      )
     }
 
-    if (itemId === 'double_points' && data.activeBonuses?.doublePoints) {
-      throw new HttpsError('already-exists', 'Hai già il bonus Punti Doppi attivo per la prossima sfida!')
+    const bonuses = userData.activeBonuses || {}
+
+    // --- 1. DOPPI PUNTI ---
+    if (itemId === 'double_points') {
+      if (bonuses.doublePoints) {
+        throw new HttpsError('already-exists', 'Hai già il bonus Doppi Punti attivo!')
+      }
+      tx.update(userRef, {
+        points: currentPoints - finalCost,
+        'activeBonuses.doublePoints': true
+      })
+      return '⚡ Doppi Punti attivati! I punti della prossima sfida saranno raddoppiati.'
     }
 
-    tx.update(userRef, {
-      points: currentPoints - item.cost,
-      'activeBonuses.doublePoints': true
-    })
+    // --- 2. ANTI-FURTO ---
+    if (itemId === 'anti_theft') {
+      if (bonuses.antiTheft) {
+        throw new HttpsError('already-exists', 'Hai già uno scudo Anti-Furto attivo!')
+      }
+      tx.update(userRef, {
+        points: currentPoints - finalCost,
+        'activeBonuses.antiTheft': true
+      })
+      return '🛡️ Scudo Anti-Furto attivato! Ti proteggerà dal prossimo attacco.'
+    }
+
+    // --- 3. SCIA NATALIZIA (solo dal 7° posto in giù, 7° compreso -> index >= 6) ---
+    if (itemId === 'slipstream') {
+      if (bonuses.slipstream) {
+        throw new HttpsError('already-exists', 'Hai già la Scia Natalizia attiva!')
+      }
+      const rankIndex = sortedLeaderboard.findIndex((u) => u.uid === uid)
+      if (rankIndex < 6) {
+        throw new HttpsError(
+          'failed-precondition',
+          'La Scia Natalizia è disponibile solo dal 7° posto in giù in classifica!'
+        )
+      }
+      tx.update(userRef, {
+        points: currentPoints - finalCost,
+        'activeBonuses.slipstream': true
+      })
+      return '🚀 Scia Natalizia attivata! Arriva nei primi 5 nella prossima sfida per ottenere +4 pt bonus!'
+    }
+
+    // --- 4. CONGELAMENTO (max 1 a sfida, bersaglio nei primi 5 escluso se stesso) ---
+    if (itemId === 'freeze') {
+      if (bonuses.hasSentFreeze) {
+        throw new HttpsError(
+          'already-exists',
+          'Hai già acquistato un Congelamento per la prossima sfida!'
+        )
+      }
+      if (!targetUid || targetUid === uid) {
+        throw new HttpsError('invalid-argument', 'Seleziona un bersaglio valido.')
+      }
+
+      const top5Uids = sortedLeaderboard.slice(0, 5).map((u) => u.uid)
+      if (!top5Uids.includes(targetUid)) {
+        throw new HttpsError(
+          'failed-precondition',
+          'Puoi congelare solo un partecipante tra i primi 5 in classifica!'
+        )
+      }
+
+      const targetRef = db.collection('users').doc(targetUid)
+      const targetSnap = await tx.get(targetRef)
+      if (!targetSnap.exists) {
+        throw new HttpsError('not-found', 'Bersaglio non trovato.')
+      }
+
+      const targetData = targetSnap.data()!
+      const targetBonuses = targetData.activeBonuses || {}
+      const attackerName = `${userData.firstName || ''} ${userData.lastName || ''}`.trim()
+
+      // Scala i punti e segna che l'utente ha usato il congelamento per questa sfida
+      tx.update(userRef, {
+        points: currentPoints - finalCost,
+        'activeBonuses.hasSentFreeze': true
+      })
+
+      // Se il bersaglio ha Anti-Furto, lo scudo para silenziosamente e si consuma
+      if (targetBonuses.antiTheft) {
+        tx.update(targetRef, {
+          'activeBonuses.antiTheft': false
+        })
+      } else {
+        const currentFrozenCount: number = targetBonuses.frozenCount || 0
+        const currentFrozenBy: string[] = targetBonuses.frozenBy || []
+        tx.update(targetRef, {
+          'activeBonuses.frozenCount': currentFrozenCount + 1,
+          'activeBonuses.frozenBy': [...currentFrozenBy, attackerName || uid]
+        })
+      }
+
+      return `🥶 Congelamento lanciato su ${targetData.firstName} ${targetData.lastName}!`
+    }
+
+    // --- 5. FURTO DEL GRINCH (bersaglio con più punti di te, ruba 3 pt) ---
+    if (itemId === 'grinch_theft') {
+      if (!targetUid || targetUid === uid) {
+        throw new HttpsError('invalid-argument', 'Seleziona un bersaglio valido.')
+      }
+
+      const targetRef = db.collection('users').doc(targetUid)
+      const targetSnap = await tx.get(targetRef)
+      if (!targetSnap.exists) {
+        throw new HttpsError('not-found', 'Bersaglio non trovato.')
+      }
+
+      const targetData = targetSnap.data()!
+      const targetPoints: number = targetData.points || 0
+      if (targetPoints <= currentPoints) {
+        throw new HttpsError(
+          'failed-precondition',
+          'Puoi rubare punti solo a chi ha più punti di te in classifica!'
+        )
+      }
+
+      const targetBonuses = targetData.activeBonuses || {}
+      const pointsAfterPurchase = currentPoints - finalCost
+
+      // Se il bersaglio ha Anti-Furto, lo scudo para il furto e si consuma
+      if (targetBonuses.antiTheft) {
+        tx.update(userRef, { points: pointsAfterPurchase })
+        tx.update(targetRef, { 'activeBonuses.antiTheft': false })
+        return `🦹 Oh no! ${targetData.firstName} aveva lo scudo Anti-Furto: il furto è stato sventato!`
+      }
+
+      const stolen = Math.min(3, targetPoints)
+      tx.update(userRef, { points: pointsAfterPurchase + stolen })
+      tx.update(targetRef, { points: targetPoints - stolen })
+
+      return `🦹 Colpo riuscito! Hai sottratto ${stolen} pt a ${targetData.firstName} ${targetData.lastName}!`
+    }
+
+    // --- 6. ESCLUSIONE (rivela 1 persona che NON è il tuo Babbo Natale Segreto) ---
+    if (itemId === 'exclusion') {
+      if (!secretSnap.exists) {
+        throw new HttpsError('failed-precondition', 'Estrazione non ancora effettuata.')
+      }
+
+      const myTargetUid: string = secretSnap.data()!.targetUid
+      const alreadyExcluded: string[] = secretSnap.data()!.excludedSenders || []
+
+      // Trova chi è il vero mittente (colui che ha targetUid === uid)
+      const allSecretsSnap = await db.collection('secrets').get()
+      let trueSenderUid: string | null = null
+      allSecretsSnap.forEach((docSnap) => {
+        if (docSnap.data().targetUid === uid) {
+          trueSenderUid = docSnap.id
+        }
+      })
+
+      // Candidati validi da escludere: non te stesso, non il tuo vero mittente, non già esclusi
+      const candidates = allUsers.filter(
+        (u) =>
+          u.uid !== uid &&
+          u.uid !== trueSenderUid &&
+          !alreadyExcluded.includes(u.uid)
+      )
+
+      if (candidates.length === 0) {
+        throw new HttpsError(
+          'failed-precondition',
+          'Non ci sono più partecipanti da poter escludere!'
+        )
+      }
+
+      const picked = candidates[Math.floor(Math.random() * candidates.length)]
+
+      tx.update(userRef, { points: currentPoints - finalCost })
+      tx.update(secretRef, {
+        excludedSenders: [...alreadyExcluded, picked.uid]
+      })
+
+      // Evita unused variable warning
+      void myTargetUid
+
+      return `🕵️ Gli Elfi confermano: ${picked.firstName} ${picked.lastName} NON è il tuo Babbo Natale Segreto!`
+    }
+
+    // --- 7. PACCO MISTERIOSO (max 1 al giorno, probabilità pesate: 40% +3pt, 25% scudo, 20% +7pt, 15% carbone) ---
+    if (itemId === 'mystery_box') {
+      const todayRome = getRomeDateString()
+      if (bonuses.lastMysteryBoxDate === todayRome) {
+        throw new HttpsError(
+          'already-exists',
+          'Hai già aperto il tuo Pacco Misterioso di oggi! Torna domani.'
+        )
+      }
+
+      const roll = Math.random() * 100
+      const pointsAfterPurchase = currentPoints - finalCost
+
+      if (roll < 40) {
+        // 40%: Moneta d'Oro (+3 pt)
+        tx.update(userRef, {
+          points: pointsAfterPurchase + 3,
+          'activeBonuses.lastMysteryBoxDate': todayRome
+        })
+        return '🪙 Moneta d’Oro! Hai trovato +3 punti nel Pacco Misterioso!'
+      } else if (roll < 65) {
+        // 25%: Scudo Anti-Furto Gratis (o +3 pt se già attivo)
+        if (bonuses.antiTheft) {
+          tx.update(userRef, {
+            points: pointsAfterPurchase + 3,
+            'activeBonuses.lastMysteryBoxDate': todayRome
+          })
+          return '🛡️ Hai trovato uno Scudo Anti-Furto, ma ne avevi già uno: convertito in +3 punti!'
+        } else {
+          tx.update(userRef, {
+            points: pointsAfterPurchase,
+            'activeBonuses.antiTheft': true,
+            'activeBonuses.lastMysteryBoxDate': todayRome
+          })
+          return '🛡️ Colpo di fortuna! Hai trovato uno Scudo Anti-Furto gratis!'
+        }
+      } else if (roll < 85) {
+        // 20%: Super Stella (+7 pt)
+        tx.update(userRef, {
+          points: pointsAfterPurchase + 7,
+          'activeBonuses.lastMysteryBoxDate': todayRome
+        })
+        return '🌟 SUPER STELLA! Hai vinto ben +7 punti!'
+      } else {
+        // 15%: Carbone (0 pt)
+        tx.update(userRef, {
+          points: pointsAfterPurchase,
+          'activeBonuses.lastMysteryBoxDate': todayRome
+        })
+        return '🪨 Oh no, Carbone! Questa volta il pacco era vuoto (0 pt).'
+      }
+    }
+
+    throw new HttpsError('invalid-argument', 'Oggetto non riconosciuto.')
   })
 
-  return { success: true, message: `Hai acquistato "${item.name}"!` }
+  return { success: true, message: resultMessage }
 })
 
 /**
@@ -748,4 +1048,77 @@ export const resetGameForLaunch = onCall(async (request) => {
     success: true,
     message: 'Reset completato! Utenti fittizi rimossi, punti azzerati, estrazione e sfide riportate allo stato iniziale.'
   }
+})
+
+/**
+ * 11. GESTIONE MANUALE BONUS UTENTE (Solo Admin - dalla pagina /validate)
+ */
+export const adminManageUserBonuses = onCall(async (request) => {
+  await assertIsAdmin(request.auth?.uid)
+
+  const { targetUid, action, bonusKey, frozenByName } = request.data as {
+    targetUid: string
+    action: 'set' | 'clear_all'
+    bonusKey?: 'doublePoints' | 'antiTheft' | 'slipstream' | 'hasSentFreeze' | 'frozen'
+    frozenByName?: string
+  }
+
+  if (!targetUid) {
+    throw new HttpsError('invalid-argument', 'Utente destinatario mancante.')
+  }
+
+  const userRef = db.collection('users').doc(targetUid)
+  const snap = await userRef.get()
+  if (!snap.exists) {
+    throw new HttpsError('not-found', 'Utente non trovato.')
+  }
+
+  const currentBonuses = snap.data()?.activeBonuses || {}
+
+  if (action === 'clear_all') {
+    await userRef.update({
+      activeBonuses: {
+        doublePoints: false,
+        antiTheft: false,
+        slipstream: false,
+        hasSentFreeze: false,
+        frozenCount: 0,
+        frozenBy: [],
+        lastMysteryBoxDate: currentBonuses.lastMysteryBoxDate || ''
+      }
+    })
+    return { success: true, message: 'Tutti i bonus/malus dell’utente sono stati azzerati.' }
+  }
+
+  if (bonusKey === 'frozen') {
+    const currentCount: number = currentBonuses.frozenCount || 0
+    if (currentCount > 0) {
+      // Rimuove il congelamento
+      await userRef.update({
+        'activeBonuses.frozenCount': 0,
+        'activeBonuses.frozenBy': []
+      })
+      return { success: true, message: 'Congelamento rimosso dall’utente.' }
+    } else {
+      // Aggiunge 1 carica di congelamento manuale dall'Admin
+      await userRef.update({
+        'activeBonuses.frozenCount': 1,
+        'activeBonuses.frozenBy': [frozenByName || 'Admin']
+      })
+      return { success: true, message: 'Congelamento applicato all’utente.' }
+    }
+  }
+
+  if (bonusKey) {
+    const newVal = !currentBonuses[bonusKey]
+    await userRef.update({
+      [`activeBonuses.${bonusKey}`]: newVal
+    })
+    return {
+      success: true,
+      message: `Bonus ${bonusKey} ${newVal ? 'attivato' : 'disattivato'} per l'utente.`
+    }
+  }
+
+  throw new HttpsError('invalid-argument', 'Azione non valida.')
 })

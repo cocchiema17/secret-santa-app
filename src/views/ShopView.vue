@@ -147,7 +147,7 @@ const shopItems: ShopCatalogItem[] = [
     category: 'Potenziamento',
     description:
       'Raddoppia i punti guadagnati nella sfida immediatamente successiva all’acquisto (si consuma a fine sfida anche con 0 pt).',
-    baseCost: 10
+    baseCost: 5
   },
   {
     id: 'anti_theft',
@@ -173,8 +173,8 @@ const shopItems: ShopCatalogItem[] = [
     name: 'Congelamento',
     category: 'Attacco (Top 5)',
     description:
-      'Colpisce un giocatore tra i primi 5 in classifica: nella prossima sfida subirà un malus di -1 pt (max 1 acquisto a sfida).',
-    baseCost: 7,
+      'Colpisce un giocatore tra i primi 5 in classifica: nella prossima sfida subirà un malus di -5 pt (max 1 acquisto a sfida).',
+    baseCost: 3,
     requiresTarget: 'freeze'
   },
   {
@@ -184,7 +184,7 @@ const shopItems: ShopCatalogItem[] = [
     category: 'Attacco',
     description:
       'Sottrai istantaneamente 3 punti a un partecipante che ha più punti di te in classifica (bloccabile da Anti-Furto).',
-    baseCost: 7,
+    baseCost: 5,
     requiresTarget: 'grinch_theft'
   },
   {
@@ -194,7 +194,7 @@ const shopItems: ShopCatalogItem[] = [
     category: 'Investigazione',
     description:
       'Gli Elfi ti rivelano istantaneamente il nome di 1 partecipante che NON è il tuo Babbo Natale Segreto.',
-    baseCost: 10
+    baseCost: 5
   },
   {
     id: 'mystery_box',
@@ -203,7 +203,7 @@ const shopItems: ShopCatalogItem[] = [
     category: 'Fortuna (1 al giorno)',
     description:
       'Tenta la fortuna! Contiene Moneta d’Oro (+3 pt, 40%), Scudo Gratis (25%), Super Stella (+7 pt, 20%) o Carbone (0 pt, 15%).',
-    baseCost: 4
+    baseCost: 2
   }
 ]
 

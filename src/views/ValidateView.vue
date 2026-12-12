@@ -482,7 +482,7 @@ onMounted(loadData)
                       class="badge bg-danger rounded-pill"
                       :title="`Congelato da: ${(p.activeBonuses?.frozenBy || []).join(', ')}`"
                     >
-                      🧊 -{{ p.activeBonuses?.frozenCount }} pt (da: {{ (p.activeBonuses?.frozenBy || []).join(', ') }})
+                      🧊 -{{ (p.activeBonuses?.frozenCount || 0) * 5 }} pt (da: {{ (p.activeBonuses?.frozenBy || []).join(', ') }})
                     </span>
                   </div>
 

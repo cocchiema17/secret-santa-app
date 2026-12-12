@@ -648,10 +648,10 @@ export const awardChallengeRanking = onCall(async (request) => {
         earnedPoints += 4
       }
 
-      // 3. Congelamento (-1 pt per ogni carica subita, applicato dopo il raddoppio, minimo 0 pt nella sfida)
+      // 3. Congelamento (-5 pt per ogni carica subita, applicato dopo il raddoppio, minimo 0 pt nella sfida)
       const frozenCount: number = bonuses.frozenCount || 0
       if (frozenCount > 0 && earnedPoints > 0) {
-        earnedPoints = Math.max(0, earnedPoints - frozenCount)
+        earnedPoints = Math.max(0, earnedPoints - frozenCount * 5)
       }
 
       // Aggiorna punti e consuma/resetta tutti i bonus legati alla singola sfida
@@ -698,13 +698,13 @@ export const buyShopItem = onCall(async (request) => {
   const { itemId, targetUid } = request.data as { itemId: string; targetUid?: string }
 
   const CATALOG: Record<string, { name: string; baseCost: number }> = {
-    double_points: { name: 'Doppi Punti', baseCost: 10 },
+    double_points: { name: 'Doppi Punti', baseCost: 5 },
     anti_theft: { name: 'Anti-Furto', baseCost: 6 },
     slipstream: { name: 'Scia Natalizia', baseCost: 4 },
-    freeze: { name: 'Congelamento', baseCost: 7 },
-    grinch_theft: { name: 'Furto del Grinch', baseCost: 7 },
-    exclusion: { name: 'Esclusione', baseCost: 10 },
-    mystery_box: { name: 'Pacco Misterioso', baseCost: 4 }
+    freeze: { name: 'Congelamento', baseCost: 3 },
+    grinch_theft: { name: 'Furto del Grinch', baseCost: 5 },
+    exclusion: { name: 'Esclusione', baseCost: 5 },
+    mystery_box: { name: 'Pacco Misterioso', baseCost: 2 }
   }
 
   const item = CATALOG[itemId]
